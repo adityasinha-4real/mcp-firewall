@@ -1,9 +1,11 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
+import type { Detection } from '../inbound/inspect.js';
 import type { ProxyEvent } from '../proxy/session.js';
 import type { Message } from '../protocol/schemas.js';
 import { PINS_SCHEMA } from '../pinning/store.js';
+import { excerpts } from './excerpt.js';
 import { redact, redactString, truncateStrings } from './redact.js';
 
 /**
@@ -25,7 +27,7 @@ export interface AuditOptions {
   log?: (msg: string) => void;
 }
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS events (
@@ -48,14 +50,39 @@ CREATE INDEX IF NOT EXISTS events_session_ts ON events (session_id, ts);
 CREATE INDEX IF NOT EXISTS events_method ON events (method, tool);
 
 CREATE TABLE IF NOT EXISTS detections (
-  event_id    INTEGER NOT NULL REFERENCES events (id),
-  score       REAL    NOT NULL,
-  label       TEXT    NOT NULL,
-  categories  TEXT    NOT NULL,
-  spans       TEXT    NOT NULL
+  id           INTEGER PRIMARY KEY,
+  event_id     INTEGER NOT NULL REFERENCES events (id),
+  source       TEXT    NOT NULL CHECK (source IN ('tool_result', 'tool_description', 'resource', 'prompt')),
+  target       TEXT,
+  score        REAL    NOT NULL,
+  label        TEXT    NOT NULL,
+  tier_reached INTEGER NOT NULL,
+  action       TEXT    NOT NULL,
+  categories   TEXT    NOT NULL,
+  spans        TEXT    NOT NULL,
+  latency_ms   REAL,
+  cached       INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS detections_event ON detections (event_id);
 
 ${PINS_SCHEMA}`;
+
+export interface DetectionRow {
+  source: Detection['kind'];
+  target: string | null;
+  score: number;
+  label: string;
+  tier_reached: number;
+  action: string;
+  /** JSON array of category names. */
+  categories: string;
+  /** JSON array of `Excerpt`s (audit/excerpt.ts). */
+  spans: string;
+  latency_ms: number | null;
+  cached: 0 | 1;
+}
+
+type QueuedRow = EventRow & { detections?: DetectionRow[] };
 
 export interface EventRow {
   ts: number;
@@ -76,8 +103,9 @@ export interface EventRow {
 export class AuditLogger {
   private readonly db: Database.Database;
   private readonly insert: Database.Statement;
-  private readonly writeBatch: (rows: EventRow[]) => void;
-  private queue: EventRow[] = [];
+  private readonly insertDetection: Database.Statement;
+  private readonly writeBatch: (rows: QueuedRow[]) => void;
+  private queue: QueuedRow[] = [];
   private scheduled = false;
   private closed = false;
   private readonly maxStringChars: number;
@@ -93,6 +121,8 @@ export class AuditLogger {
     if (version > SCHEMA_VERSION) {
       throw new Error(`audit db schema v${version} is newer than this proxy (v${SCHEMA_VERSION})`);
     }
+    // v1 created a detections table that nothing wrote: replace it with the v2 shape.
+    if (version === 1) this.db.exec('DROP TABLE IF EXISTS detections');
     this.db.exec(SCHEMA);
     this.db.pragma(`user_version = ${SCHEMA_VERSION}`);
     this.insert = this.db.prepare(`
@@ -100,8 +130,17 @@ export class AuditLogger {
                           payload, redactions, decision, reason, latency_ms)
       VALUES (@ts, @session_id, @direction, @server, @kind, @rpc_id, @method, @tool,
               @payload, @redactions, @decision, @reason, @latency_ms)`);
-    this.writeBatch = this.db.transaction((rows: EventRow[]) => {
-      for (const row of rows) this.insert.run(row);
+    this.insertDetection = this.db.prepare(`
+      INSERT INTO detections (event_id, source, target, score, label, tier_reached, action,
+                              categories, spans, latency_ms, cached)
+      VALUES (@event_id, @source, @target, @score, @label, @tier_reached, @action,
+              @categories, @spans, @latency_ms, @cached)`);
+    this.writeBatch = this.db.transaction((rows: QueuedRow[]) => {
+      for (const { detections, ...row } of rows) {
+        const { lastInsertRowid } = this.insert.run(row);
+        for (const d of detections ?? [])
+          this.insertDetection.run({ ...d, event_id: lastInsertRowid });
+      }
     });
     this.maxStringChars = opts.maxStringChars ?? 16 * 1024;
     this.log = opts.log ?? (() => undefined);
@@ -120,7 +159,12 @@ export class AuditLogger {
   record(event: ProxyEvent): void {
     if (this.closed) return;
     try {
-      this.queue.push(...this.rowsFor(event));
+      const rows: QueuedRow[] = this.rowsFor(event);
+      for (const d of event.detections ?? []) {
+        const row = rows[d.message];
+        if (row !== undefined) (row.detections ??= []).push(this.detectionRow(d));
+      }
+      this.queue.push(...rows);
     } catch (err) {
       this.log(`audit: could not record an event: ${String(err)}`);
       return;
@@ -161,6 +205,23 @@ export class AuditLogger {
     return {
       payload: JSON.stringify(stored),
       redactions: Object.keys(hits).length === 0 ? null : JSON.stringify(hits),
+    };
+  }
+
+  private detectionRow(d: Detection): DetectionRow {
+    const v = d.verdict;
+    return {
+      source: d.kind,
+      target: d.target ?? null,
+      score: v.score,
+      label: v.label,
+      tier_reached: v.tierReached,
+      action: d.action,
+      categories: JSON.stringify(v.categories),
+      // Excerpts are payload content: redacted always, omitted when payloads are not logged.
+      spans: JSON.stringify(excerpts(d.text, v.spans, this.opts.logPayloads !== 'none')),
+      latency_ms: v.latencyMs,
+      cached: v.cached ? 1 : 0,
     };
   }
 

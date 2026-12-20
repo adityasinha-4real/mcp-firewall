@@ -1,5 +1,11 @@
 import type { DetectorConfig, InboundAction, InboundConfig } from '../config/schema.js';
-import { DetectorError, type ScanInput, type Scanner, type Verdict } from '../detector/client.js';
+import {
+  DetectorError,
+  type ScanInput,
+  type Scanner,
+  type SourceKind,
+  type Verdict,
+} from '../detector/client.js';
 import { blockedResult, prependNotice, redact, type InboundMethod } from './segments.js';
 import { segmentsOf } from './segments.js';
 
@@ -25,8 +31,25 @@ export interface InspectorOptions {
   log?: (msg: string) => void;
 }
 
+/** One detector verdict, for the audit trail (`detections` table). */
+export interface Detection {
+  readonly kind: SourceKind;
+  /** The tool the content came from (a result's tool, or the defined tool for `tools/list`). */
+  readonly target?: string;
+  readonly verdict: Verdict;
+  /** What was done with the content. */
+  readonly action: InboundAction;
+  /** The scanned text: segments joined with "\n", which span offsets index. Not redacted. */
+  readonly text: string;
+}
+
+/** Worth a row: a verdict with any score or span (clean zero-score scans are not recorded). */
+const notable = (v: Verdict): boolean => v.score > 0 || v.spans.length > 0;
+
 export interface Outcome {
   readonly action: InboundAction;
+  /** Verdicts behind this outcome, for the audit trail. */
+  readonly detections?: readonly Detection[];
   /** The result to send instead, when the action changed it. */
   readonly result?: unknown;
   /** For `tools/list`: tools withheld from the listing. */
@@ -76,6 +99,30 @@ export class Inspector {
 
   /** A tools/call, resources/read or prompts/get result. */
   async inspectResult(method: InboundMethod, result: unknown, tool?: string): Promise<Outcome> {
+    const seen: { verdict?: Verdict; texts?: readonly string[] } = {};
+    const o = await this.decideResult(method, result, tool, seen);
+    if (seen.verdict === undefined || seen.texts === undefined || !notable(seen.verdict)) return o;
+    const detection: Detection = {
+      kind:
+        method === 'tools/call'
+          ? 'tool_result'
+          : method === 'resources/read'
+            ? 'resource'
+            : 'prompt',
+      ...(tool === undefined ? {} : { target: tool }),
+      verdict: seen.verdict,
+      action: o.action,
+      text: seen.texts.join('\n'),
+    };
+    return { ...o, detections: [detection] };
+  }
+
+  private async decideResult(
+    method: InboundMethod,
+    result: unknown,
+    tool: string | undefined,
+    seen: { verdict?: Verdict; texts?: readonly string[] },
+  ): Promise<Outcome> {
     const cfg = this.inbound(method === 'tools/call' ? tool : undefined);
     const what =
       method === 'tools/call' ? 'Tool result' : method === 'resources/read' ? 'Resource' : 'Prompt';
@@ -116,6 +163,8 @@ export class Inspector {
         };
       }
       verdict = v;
+      seen.verdict = v;
+      seen.texts = texts;
       action = this.actionFor(v.score, cfg.min_action);
       why = describe(v);
     }
@@ -192,6 +241,7 @@ export class Inspector {
         const texts = segmentsOf(tool).map((s) => s.text);
         let action: InboundAction = cfg.min_action;
         let why = 'scanning off for this tool';
+        let verdict: Verdict | undefined;
         if (cfg.scan) {
           const v = await this.scan({
             source: { server: this.opts.server, tool: name, kind: 'tool_description' },
@@ -201,11 +251,22 @@ export class Inspector {
             action = stronger(this.opts.detector.on_detector_failure, cfg.min_action);
             why = `detector failed (${v.failure})`;
           } else {
+            verdict = v;
             action = this.actionFor(v.score, cfg.min_action);
             why = describe(v);
           }
         }
-        return { tool, name, action, why };
+        const detection: Detection | undefined =
+          verdict !== undefined && notable(verdict)
+            ? {
+                kind: 'tool_description',
+                target: name,
+                verdict,
+                action: action === 'redact' ? 'block' : action,
+                text: texts.join('\n'),
+              }
+            : undefined;
+        return { tool, name, action, why, detection };
       }),
     );
 
@@ -234,8 +295,12 @@ export class Inspector {
       };
     });
     const strongest = outcomes.reduce<InboundAction>((a, o) => stronger(a, o.action), 'allow');
+    const detections = outcomes.flatMap((o) =>
+      'detection' in o && o.detection !== undefined ? [o.detection] : [],
+    );
     return {
       action: strongest,
+      ...(detections.length > 0 ? { detections } : {}),
       ...(notes.length > 0 ? { result: out } : {}),
       withheld,
       cleared,

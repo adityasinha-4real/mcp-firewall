@@ -1,7 +1,7 @@
 import type { Readable, Writable } from 'node:stream';
 import { blockedToolResult, blockedToolResultValue, isStatelessRequest } from '../actions/apply.js';
 import type { Decision, ToolCall } from '../policy/engine.js';
-import type { Inspector, Outcome } from '../inbound/inspect.js';
+import type { Detection, Inspector, Outcome } from '../inbound/inspect.js';
 import type { PinChecker } from '../pinning/pins.js';
 import { Router, type PendingRequest, type Side } from '../protocol/router.js';
 import {
@@ -42,6 +42,8 @@ export interface ProxyEvent {
   readonly reason?: string;
   /** The policy decision for a `tools/call` (one per message; undefined for other messages). */
   readonly decisions?: readonly (Decision | undefined)[];
+  /** Detector verdicts on a server line, by message index (`message`). */
+  readonly detections?: readonly (Detection & { readonly message: number })[];
   readonly at: number;
 }
 
@@ -405,6 +407,7 @@ export class ProxySession {
       related,
       action,
       ...(reasons.length === 0 ? {} : { reason: reasons.join('; ') }),
+      ...(inspected.detections.length === 0 ? {} : { detections: inspected.detections }),
       at: this.now(),
     });
     await this.toClient.write(inspected.out);
@@ -423,6 +426,7 @@ export class ProxySession {
     out: string;
     action: 'forwarded' | 'annotated' | 'redacted' | 'blocked';
     reason?: string;
+    detections: (Detection & { message: number })[];
   }> {
     const inspector = this.opts.inspector;
     const targets = messages.flatMap((m, i) => {
@@ -431,7 +435,8 @@ export class ProxySession {
         ? [{ i, method, tool: related[i]?.tool }]
         : [];
     });
-    if (inspector === undefined || targets.length === 0) return { out: line, action: 'forwarded' };
+    if (inspector === undefined || targets.length === 0)
+      return { out: line, action: 'forwarded', detections: [] };
 
     const parsed = JSON.parse(line) as unknown;
     const elements = (batch ? parsed : [parsed]) as { result: Record<string, unknown> }[];
@@ -463,8 +468,11 @@ export class ProxySession {
 
     let action: 'forwarded' | 'annotated' | 'redacted' | 'blocked' = 'forwarded';
     const reasons: string[] = [];
+    const detections: (Detection & { message: number })[] = [];
     outcomes.forEach((o, k) => {
       if (o === undefined) return;
+      const message = targets[k]?.i ?? 0;
+      for (const d of o.detections ?? []) detections.push({ ...d, message });
       if (o.reason !== undefined) reasons.push(o.reason);
       if (o.result === undefined) return;
       const isList = targets[k]?.method === 'tools/list';
@@ -481,6 +489,7 @@ export class ProxySession {
       out: outcomes.some((o) => o?.result !== undefined) ? JSON.stringify(parsed) : line,
       action,
       ...(reasons.length === 0 ? {} : { reason: reasons.join('; ') }),
+      detections,
     };
   }
 
