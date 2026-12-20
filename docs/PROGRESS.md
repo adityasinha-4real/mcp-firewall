@@ -2,6 +2,17 @@
 
 Newest first. One entry per working session or loop iteration: what changed, what's verified, what's next.
 
+## 2026-12-20: M2 task 3, token-bucket rate limits
+- `policy/ratelimit.ts`: per-tool buckets (keyed by tool name) and a per-session bucket (new server-level `rate_limit`). Each has `per_minute` and `per_hour` buckets with continuous refill.
+- It runs after the pure engine and turns over-limit calls into a deny with a retry hint.
+  - Denied calls spend nothing.
+  - A call spends a token from every applicable bucket or from none.
+  - A `require_approval` call spends one, which caps approval prompts.
+- The clock is injected. Tests cover burst then refill, the cap after a long idle, separate buckets per tool under `"*"`, the shared session budget, a refused call costing nothing, and a backwards clock.
+- E2E through the real CLI: with `echo` at `per_minute: 2`, the third call gets an `isError` result naming the limit.
+- Tests: 222 in proxy. Lint and typecheck are clean.
+- Next: tool pinning (hash tools/list, block or alert on change).
+
 ## 2026-12-20: M2 task 2, argument rules
 - `policy/args.ts` (pure) adds path globs, URL host allow/deny and regex. `policy/env.ts` holds the real filesystem and Ajv, passed in as `PolicyEnv`.
 - Config:

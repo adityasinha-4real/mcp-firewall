@@ -72,6 +72,15 @@
     - **Regex.** Strings are tested as they are; other values are tested as JSON.
   - **Known limit.** Host rules see names, not DNS answers, so `127.0.0.1.nip.io` passes a `127.0.0.0/8` deny. Closing that needs resolution at call time (planned with network egress rules). Use `allow_hosts` where you can.
   - Policy code stays pure: the filesystem and the JSON Schema compiler (Ajv, draft 2020-12 or draft-07 by `$schema`) come in through `PolicyEnv` (`policy/env.ts`).
+- **Rate limits** (`policy/ratelimit.ts`) use token buckets.
+  - They're stateful, so they run after the pure engine, and only calls the engine would let through spend tokens.
+  - `per_minute: N` is a bucket of N that refills continuously: a burst of up to N, then N per minute steady. `per_hour` is a second bucket, and a call needs a token from each.
+  - Scopes:
+    - The tool entry's `rate_limit` is per tool name (`"*"` gives every tool its own budget).
+    - The server's `rate_limit` is shared by all tool calls in the session. With stdio, one session is one proxy process.
+  - A call over a limit is denied, with the rule and a retry hint.
+  - A `require_approval` call spends its token before asking, so the limit also caps approval prompts.
+  - Known over-count: in a legacy batch that's refused whole, the allowed calls have already spent their tokens.
 - **Legacy batches.** A batch containing any call that isn't allowed is refused whole, because forwarding original bytes means it can't be split. Every request in it gets an answer.
 
 Possible actions on inbound content: `allow`, `annotate` (prefix content with a warning block the model sees), `redact` (replace flagged spans), `block` (return `isError: true` with a reason). Which action applies depends on score thresholds set in the policy.

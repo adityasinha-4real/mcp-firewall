@@ -9,6 +9,7 @@ import { ConfigError, loadConfigFile } from './config/load.js';
 import type { FirewallConfig } from './config/schema.js';
 import { decide, type ServerPolicy } from './policy/engine.js';
 import { systemEnv } from './policy/env.js';
+import { RateLimiter } from './policy/ratelimit.js';
 import { ProxySession } from './proxy/session.js';
 import { exited, spawnUpstream, stopUpstream, type UpstreamSpec } from './upstream/spawn.js';
 
@@ -135,6 +136,13 @@ async function runProxy(opts: ProxyOptions): Promise<number> {
           ...(serverConfig?.arg_rules === undefined ? {} : { arg_rules: serverConfig.arg_rules }),
         };
   const env = systemEnv();
+  const limiter =
+    serverConfig === undefined
+      ? undefined
+      : new RateLimiter({
+          tools: serverConfig.tools,
+          ...(serverConfig.rate_limit === undefined ? {} : { rate_limit: serverConfig.rate_limit }),
+        });
   if (policy !== null && Object.values(policy.tools).some((t) => t.action === 'require_approval')) {
     log('tools marked require_approval will be denied: no approver is configured yet');
   }
@@ -152,7 +160,10 @@ async function runProxy(opts: ProxyOptions): Promise<number> {
     upstream: { input: child.stdout, output: child.stdin },
     log,
     server: resolved.serverName,
-    policy: (call) => decide(call, policy, env),
+    policy: (call) => {
+      const decision = decide(call, policy, env);
+      return limiter === undefined ? decision : limiter.apply(call, decision);
+    },
     onEvent: (event) => {
       audit.record(event);
     },

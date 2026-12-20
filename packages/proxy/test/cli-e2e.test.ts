@@ -107,6 +107,44 @@ describe('mcp-firewall CLI (real processes over stdio)', { timeout: 30_000 }, ()
     expect(await p.exit).toBe(0);
   });
 
+  it('enforces a per-tool rate limit from the config', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mcpfw-e2e-'));
+    const config = join(dir, 'mcp-firewall.yaml');
+    writeFileSync(
+      config,
+      [
+        'version: 1',
+        'servers:',
+        '  fake:',
+        `    command: ${quote(process.execPath)}`,
+        `    args: ["--import", "tsx", ${quote(FAKE)}]`,
+        '    tools:',
+        '      echo: { action: allow, rate_limit: { per_minute: 2 } }',
+      ].join('\n'),
+    );
+    const p = runCli(['--config', config, '--audit-db', tempDb()]);
+    p.send(initialize);
+    await p.out.next(15_000);
+    const results: unknown[] = [];
+    for (let id = 1; id <= 3; id++) {
+      p.send({
+        jsonrpc: '2.0',
+        id,
+        method: 'tools/call',
+        params: { name: 'echo', arguments: { n: id } },
+      });
+      results.push(await p.out.next(15_000));
+    }
+    expect(
+      results.map((r) => (r as { result: { isError?: boolean } }).result.isError ?? false),
+    ).toEqual([false, false, true]);
+    expect(JSON.stringify(results[2])).toMatch(
+      /rate limit for tool \\"echo\\" exceeded \(2 per minute\)/,
+    );
+    p.child.stdin.end();
+    expect(await p.exit).toBe(0);
+  });
+
   it("exits with the upstream's exit code when the upstream dies", async () => {
     const p = runCli([
       '--config',

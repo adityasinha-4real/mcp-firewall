@@ -198,6 +198,13 @@ describe('config loader: other invalid files', () => {
     expect(issues[0]?.path).toBe('servers.filesystem.arg_rules.path');
   });
 
+  it('accepts a server-wide rate limit and rejects a bad one', () => {
+    const ok = parseConfig(withChange('servers.github.rate_limit', { per_hour: 100 }));
+    expect(ok.servers.github?.rate_limit).toEqual({ per_hour: 100 });
+    const issues = issuesOf(withChange('servers.github.rate_limit', { per_minute: 0 }));
+    expect(issues[0]?.path).toBe('servers.github.rate_limit.per_minute');
+  });
+
   it('rejects an empty rate limit', () => {
     const issues = issuesOf(withChange('servers.filesystem.tools.write_file.rate_limit', {}));
     expect(issues.map((i) => i.path)).toEqual(['servers.filesystem.tools.write_file.rate_limit']);

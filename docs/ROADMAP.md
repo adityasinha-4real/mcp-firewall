@@ -16,7 +16,7 @@ Work top to bottom. Each milestone ends with something you can demo.
 ## M2: Policy engine (week 2)
 - [x] Per-tool `allow` / `deny` / `require_approval`
 - [x] Argument rules: JSON-Schema validation, path globs (deny `~/.ssh/**`), URL allow/deny lists, regex on argument values
-- [ ] Token-bucket rate limits per tool and per session
+- [x] Token-bucket rate limits per tool and per session
 - [ ] Tool pinning: canonical-JSON sha256 of each tool definition, with alert or block on change
 - **Demo:** the agent is blocked from reading `~/.ssh/id_rsa`, and a modified tool description gets flagged.
 
