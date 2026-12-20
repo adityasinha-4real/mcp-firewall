@@ -1,0 +1,4 @@
+packages:
+  - packages/proxy
+  - packages/dashboard
+  - bench/runner

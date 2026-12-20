@@ -1,0 +1,15 @@
+pnpm-lock.yaml
+node_modules/
+dist/
+.next/
+coverage/
+next-env.d.ts
+# docs are hand-written; don't reflow them
+**/*.md
+# corpus is data, never reformat
+bench/corpus/
+bench/results/
+# python package is formatted by ruff
+packages/detector/
+# hand-aligned example policy
+policies/
