@@ -70,6 +70,17 @@ Threshold 0.5. `ours` is tier 0 + tier 1 only (no ML yet).
 - At threshold 0.5 its FPR, 18% and 29% on hard negatives, is too high. Choosing the operating point is the next roadmap task (temperature scaling on dev).
 - Window size was compared on out-of-fold dev scores. With 24, 40, 64 and 126 tokens, AUC rises as windows shrink (0.851 to 0.897), but FPR at 0.5 rises too, and recall at 1% FPR stays flat (0.27 to 0.36). We kept 126 tokens, the cheapest setting.
 
+**Calibration (M4 task 2).** Temperature 2.89 and bias 0.11, fitted on the out-of-fold tier-3 scores. Expected calibration error falls from 0.140 to 0.031, and log loss from 0.694 to 0.475. Out-of-fold, after calibration:
+
+| Threshold | Recall | FPR | FPR, hard negatives |
+|---|---|---|---|
+| 0.40 (cascade "suspicious") | 81.9% | 31.3% | 47.7% |
+| 0.75 (cascade "injection") | 52.5% | 5.9% | 9.9% |
+| 0.769 (5% FPR on dev) | 50.5% | 4.9% | 8.2% |
+| 0.881 (1% FPR on dev) | 34.0% | 0.9% | 1.7% |
+
+A `block` threshold around 0.88 keeps false blocks near 1%. `annotate` at 0.4 flags about 80% of injections, but also nearly a third of benign content. The in-sample bench after calibration (`2026-12-20T18-49-00-133Z.json`) has unchanged latency: p95 61 ms.
+
 Result files: `bench/results/2026-12-20T17-51-53-708Z.json` (regex), `2026-12-20T18-00-18-573Z.json` (protectai), `2026-12-20T17-52-17-766Z.json` (ours).
 
 Reading:

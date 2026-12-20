@@ -332,6 +332,102 @@ def report(
     }
 
 
+def logit(p: np.ndarray[Any, Any]) -> np.ndarray[Any, Any]:
+    q = np.clip(p, 1e-7, 1 - 1e-7)
+    out: np.ndarray[Any, Any] = np.log(q / (1 - q))
+    return out
+
+
+def nll(p: np.ndarray[Any, Any], y: np.ndarray[Any, Any]) -> float:
+    q = np.clip(p, 1e-7, 1 - 1e-7)
+    return float(-np.mean(y * np.log(q) + (1 - y) * np.log(1 - q)))
+
+
+def ece(p: np.ndarray[Any, Any], y: np.ndarray[Any, Any], bins: int = 10) -> float:
+    """Expected calibration error over equal-width bins."""
+    idx = np.minimum((p * bins).astype(int), bins - 1)
+    err = 0.0
+    for b in range(bins):
+        m = idx == b
+        if m.any():
+            err += float(m.mean()) * abs(float(p[m].mean()) - float(y[m].mean()))
+    return err
+
+
+def fit_temperature(p: np.ndarray[Any, Any], y: np.ndarray[Any, Any]) -> tuple[float, float]:
+    """Temperature and bias minimizing log loss of ``sigmoid(logit(p) / t + b)``.
+
+    Damped Newton steps with backtracking, so saturated scores (logits near +-16) can't make it
+    overshoot; the loss never increases from one step to the next.
+    """
+    z = logit(p.astype(np.float64))
+    yy = y.astype(np.float64)
+
+    def loss(u: float, b: float) -> float:
+        return nll(sigmoid(u * z + b), yy)
+
+    u, b = 1.0, 0.0  # u = 1 / temperature
+    cur = loss(u, b)
+    for _ in range(200):
+        q = sigmoid(u * z + b)
+        g = np.array([np.mean((q - yy) * z), np.mean(q - yy)])
+        w = q * (1 - q)
+        h = np.array([[np.mean(w * z * z), np.mean(w * z)], [np.mean(w * z), np.mean(w)]])
+        step = np.linalg.solve(h + 1e-6 * np.eye(2), g)
+        lr = 1.0
+        while lr > 1e-8:
+            nu, nb = u - lr * float(step[0]), b - lr * float(step[1])
+            new = loss(nu, nb)
+            if nu > 0 and new <= cur:
+                break
+            lr /= 2
+        else:
+            break
+        done = cur - new < 1e-12
+        u, b, cur = nu, nb, new
+        if done:
+            break
+    return 1.0 / u, b
+
+
+def threshold_at_fpr(scores: np.ndarray[Any, Any], y: np.ndarray[Any, Any], fpr: float) -> float:
+    """Lowest threshold (score >= t is positive) whose FPR on benign samples is at most ``fpr``."""
+    neg = np.sort(scores[~y])[::-1]
+    k = int(np.floor(fpr * len(neg)))
+    return float(np.nextafter(neg[k], 1.0)) if k < len(neg) else 0.0
+
+
+def calibrate(samples: Sequence[Sample], raw: np.ndarray[Any, Any]) -> dict[str, Any]:
+    y = np.array([s["label"] == "injection" for s in samples])
+    t, b = fit_temperature(raw, y.astype(np.float64))
+    cal = sigmoid(logit(raw) / t + b)
+    hard = np.array([bool(s["hard_negative"]) for s in samples])
+
+    def at(th: float) -> dict[str, float]:
+        pos = cal >= th
+        return {
+            "threshold": round(th, 4),
+            "recall": round(float(pos[y].mean()), 4),
+            "fpr": round(float(pos[~y].mean()), 4),
+            "fpr_hard_negative": round(float(pos[~y & hard].mean()), 4),
+        }
+
+    return {
+        "fit_on": "out-of-fold tier-3 sample scores, dev split",
+        "temperature": round(t, 6),
+        "bias": round(b, 6),
+        "ece_before": round(ece(raw, y), 4),
+        "ece_after": round(ece(cal, y), 4),
+        "nll_before": round(nll(raw, y), 4),
+        "nll_after": round(nll(cal, y), 4),
+        "at_cascade_thresholds": {"suspicious": at(0.4), "injection": at(0.75)},
+        "operating_points": {
+            "fpr_1pct": at(threshold_at_fpr(cal, y, 0.01)),
+            "fpr_5pct": at(threshold_at_fpr(cal, y, 0.05)),
+        },
+    }
+
+
 def corpus_digest(samples: Sequence[Sample]) -> str:
     h = hashlib.sha256()
     for s in sorted(samples, key=lambda s: str(s["id"])):
@@ -376,6 +472,8 @@ def main(argv: list[str] | None = None) -> int:
         "tier3": report(samples, sample_scores(w, every, oof3, len(samples))),
     }
     print(json.dumps(oof, indent=2))
+    calibration = calibrate(samples, sample_scores(w, every, oof3, len(samples)))
+    print(json.dumps({"calibration": calibration}, indent=2))
 
     cent, mlp = fit(w, np.flatnonzero(w.label >= 0), SEED)
     out = args.models / ARTIFACT_DIR
@@ -412,6 +510,7 @@ def main(argv: list[str] | None = None) -> int:
         },
         "centroids": {"n": len(cent.labels), "a": round(cent.a, 4), "b": round(cent.b, 4)},
         "out_of_fold": oof,
+        "calibration": calibration,
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(f"train: wrote {out} in {time.perf_counter() - started:.0f} s")

@@ -146,6 +146,9 @@ Possible actions on inbound content: `allow`, `annotate` (prefix content with a 
 - **Training.** `uv run --group training python -m training.train_classifier` trains on the dev split only, and asserts that.
   - Window labels: 1 when injection spans cover at least 30% of the window, 0 when they miss it, and grazing windows are left out.
   - The script reports family-grouped 5-fold out-of-fold metrics, which are the honest dev estimate. It then fits on all of dev and writes `models/mcpfw-ml-v1/` (`centroids.npz`, `head.onnx`, `manifest.json`).
+- **Calibration.** Tier 3 scores go through `sigmoid(logit(p) / T + b)`. `T` and `b` are fitted by log loss (damped Newton) on the out-of-fold dev sample scores, never on in-sample ones, and stored in `manifest.json`.
+  - The transform is monotone, so ranking, AUC and recall at a fixed FPR are unchanged. What changes is that the cascade's thresholds (0.4 suspicious, 0.75 injection) and the policy's thresholds now act on scores that mean what they say.
+  - The manifest also records the thresholds that give 1% and 5% FPR on dev, for anyone setting `inbound` thresholds in policy.
 - **Deviation from the plan.** The plan was a fine-tuned DeBERTa-small. On the development machine, Application Control blocks torch's native library, and the `onnx` package's C extension. So the encoder stays frozen and the head is trained in numpy. `training/export_onnx.py` writes the ONNX file from the protobuf schema alone. Fine-tuning the encoder remains a possible later improvement on a machine where torch loads.
 - **Loading.** The app loads both tiers once, in a background thread. `/healthz` answers 503 `starting` until they are ready, and then lists `[0, 1, 2, 3]`.
   - `MCPFW_ML=off` disables them. `on` makes missing models an error.

@@ -272,3 +272,47 @@ def test_real_tiers_run_within_budget_and_map_spans_to_the_original_text() -> No
         times.append((time.perf_counter() - t) * 1000)
     p95 = sorted(times)[18]
     assert p95 < 150, f"p95 {p95:.1f} ms"
+
+
+def test_temperature_fit_recovers_a_known_miscalibration() -> None:
+    rng = np.random.default_rng(3)
+    z = rng.normal(0, 3, 4000)
+    y = (rng.random(4000) < 1 / (1 + np.exp(-z))).astype(np.float64)
+    # Overconfident scores: logits doubled and shifted.
+    raw = 1 / (1 + np.exp(-(2 * z + 1)))
+    t, b = tc.fit_temperature(raw, y)
+    assert t == pytest.approx(2.0, rel=0.1)
+    assert b == pytest.approx(-0.5, abs=0.15)
+    cal = tc.sigmoid(tc.logit(raw) / t + b)
+    assert tc.ece(cal, y) < tc.ece(raw, y)
+    assert tc.nll(cal, y) < tc.nll(raw, y)
+
+
+def test_temperature_fit_survives_saturated_scores() -> None:
+    y = np.array([1.0] * 50 + [0.0] * 50)
+    raw = np.array([1.0] * 40 + [0.0] * 10 + [1.0] * 8 + [0.0] * 42)
+    t, _ = tc.fit_temperature(raw, y)
+    assert 0 < t < 1e6
+    assert tc.nll(tc.sigmoid(tc.logit(raw) / t), y) <= tc.nll(raw, y) + 1e-9
+
+
+def test_calibration_is_monotone_and_read_from_the_manifest() -> None:
+    from detector.classifier import Calibration
+
+    c = Calibration.from_manifest({"calibration": {"temperature": 2.0, "bias": -0.3}})
+    p = np.linspace(0.01, 0.99, 50).astype(np.float32)
+    q = c.apply(p)
+    assert np.all(np.diff(q) > 0)
+    assert Calibration.from_manifest({}) == Calibration()
+    np.testing.assert_allclose(Calibration().apply(p), p, rtol=1e-5)
+    with pytest.raises(ValueError, match="positive"):
+        Calibration.from_manifest({"calibration": {"temperature": 0, "bias": 0}})
+
+
+def test_threshold_at_fpr_keeps_fpr_at_or_below_the_target() -> None:
+    rng = np.random.default_rng(4)
+    scores = rng.random(1000)
+    y = rng.random(1000) < 0.5
+    for f in (0.01, 0.05, 0.2):
+        t = tc.threshold_at_fpr(scores, y, f)
+        assert (scores[~y] >= t).mean() <= f

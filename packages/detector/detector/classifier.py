@@ -79,6 +79,35 @@ class MlResult:
     nearest_class: str | None
 
 
+@dataclass(frozen=True)
+class Calibration:
+    """Temperature scaling with a bias: ``p' = sigmoid(logit(p) / temperature + bias)``.
+
+    Fitted by ``training/train_classifier.py`` on out-of-fold dev scores (never on scores from a
+    model that saw the sample), stored in ``manifest.json``. Monotone, so window ranking, AUC and
+    recall at a fixed FPR are unchanged; it only makes the score mean what the thresholds assume.
+    """
+
+    temperature: float = 1.0
+    bias: float = 0.0
+
+    @classmethod
+    def from_manifest(cls, manifest: dict[str, Any]) -> Calibration:
+        c = manifest.get("calibration")
+        if not isinstance(c, dict):
+            return cls()
+        t = float(c["temperature"])
+        if not t > 0:
+            raise ValueError("calibration temperature must be positive")
+        return cls(t, float(c["bias"]))
+
+    def apply(self, p: FloatArray) -> FloatArray:
+        q = np.clip(p.astype(np.float64), 1e-7, 1 - 1e-7)
+        z = np.log(q / (1 - q)) / self.temperature + self.bias
+        out: FloatArray = (1.0 / (1.0 + np.exp(-z))).astype(np.float32)
+        return out
+
+
 class MlTiers:
     def __init__(
         self, encoder: Encoder, centroids: Centroids, head: Head, manifest: dict[str, Any]
@@ -87,6 +116,7 @@ class MlTiers:
         self.centroids = centroids
         self.head = head
         self.manifest = manifest
+        self.calibration = Calibration.from_manifest(manifest)
 
     @classmethod
     def load(cls, models_dir: Path = MODELS_DIR) -> MlTiers:
@@ -133,7 +163,7 @@ class MlTiers:
             )
             return MlResult(2, float(s2.max()), flagged, nearest[top])
         x = features(emb, best_attack, best_benign, ranges, tier1_score, matches)
-        s3 = self.head.predict(x)
+        s3 = self.calibration.apply(self.head.predict(x))
         flagged = tuple(
             (a, b, float(s)) for (a, b), s in zip(ranges, s3, strict=True) if s >= flag_at
         )

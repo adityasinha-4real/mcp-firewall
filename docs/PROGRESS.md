@@ -2,6 +2,13 @@
 
 Newest first. One entry per working session or loop iteration: what changed, what's verified, what's next.
 
+## 2026-12-20: M4 task 2, score calibration
+- Tier 3 scores are calibrated with temperature scaling plus a bias. The fit uses out-of-fold dev scores only, in `training/train_classifier.py`, and the result is stored in the manifest and applied by `MlTiers`.
+- Fitted values: T = 2.89, b = 0.11. On out-of-fold dev, ECE goes from 0.140 to 0.031 and log loss from 0.694 to 0.475.
+- At the cascade's 0.75 threshold: recall 52.5%, FPR 5.9%. For 1% FPR the threshold is 0.88, with 34% recall. Full table in docs/BENCHMARK.md.
+- The first fit used undamped Newton steps, which diverged on saturated scores (T became 0). It now uses backtracking, and tests cover a known miscalibration and saturated inputs. A manifest with a non-positive temperature is refused at load.
+- Caveat: the calibration is fitted to the fold models' scores but applied to the final model, which is trained on all of dev. That is standard practice, but the final model may be slightly more confident than the fold models.
+
 ## 2026-12-20: M4 task 1, tiers 2 and 3
 - **What runs:**
   - The encoder is frozen: multilingual MiniLM-L12, int8 ONNX, CPU, pinned and sha256-checked by `scripts/fetch_models.py`.
