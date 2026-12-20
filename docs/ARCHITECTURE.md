@@ -81,6 +81,14 @@
   - A call over a limit is denied, with the rule and a retry hint.
   - A `require_approval` call spends its token before asking, so the limit also caps approval prompts.
   - Known over-count: in a legacy batch that's refused whole, the allowed calls have already spent their tokens.
+- **Tool pinning** (`pinning/`) uses trust on first use.
+  - **The digest** is the sha256 of the tool's canonical JSON: keys sorted, no whitespace, `_meta` left out. Anything the model reads changes it: name, title, description, input and output schema, annotations.
+  - **First sight.** The first time a server's tool is seen in a `tools/list` result it's pinned, and it stays pinned across sessions. A new tool appearing later is pinned on first sight too.
+  - **`alert`** logs a warning and records the reason on the audit event. The definition passes through, and the old pin is kept, so the alert repeats until someone acts.
+  - **`block`** replaces the changed tool in the result with a stub that has the same name, a `[mcp-firewall] ... withheld` description and `{"type":"object"}` as its schema. The model never sees the new text.
+    - Calls to that tool are denied for the rest of the session (rule `pinning`).
+    - The rewritten line is a valid result with the same id; in a batch, only the affected element changes. The event is `redacted`, and its raw payload is what the server sent.
+  - **Re-approving.** After a human reviews the change, `mcp-firewall pins reset <server> [tool]` forgets the pin, and the next listing pins the new definition.
 - **Legacy batches.** A batch containing any call that isn't allowed is refused whole, because forwarding original bytes means it can't be split. Every request in it gets an answer.
 
 Possible actions on inbound content: `allow`, `annotate` (prefix content with a warning block the model sees), `redact` (replace flagged spans), `block` (return `isError: true` with a reason). Which action applies depends on score thresholds set in the policy.
@@ -119,7 +127,7 @@ SQLite in WAL mode (`PRAGMA user_version` = schema version, currently 1). The pa
   - Responses and notifications inherit `method`, `tool` and `rpc_id` from the request they belong to, so a timeline can be joined without parsing payloads.
   - `latency_ms` is the request→response round trip, not the proxy's added latency.
 - `detections`: event_id, score, label, categories, spans. Created now, filled in M3.
-- `pins`: server, tool, sha256 of the canonical definition, first_seen, approved_by. Created now, filled in M2.
+- `pins`: server, tool, sha256 of the canonical definition, first_seen, approved_by (`tofu` for trust on first use). Written by `pinning/store.ts`, in the file `pinning.store` names; by default that's the audit database.
 
 Payloads are always redacted (`audit/redact.ts`) before they are stored, whatever `log_payloads` says. `none` stores no payload, `redacted` also truncates strings over 16 KiB, and `full` skips the truncation. Redaction runs before truncation, so a cut never leaves half a secret. Rows are queued and written in one transaction per event-loop tick, off the forwarding path.
 

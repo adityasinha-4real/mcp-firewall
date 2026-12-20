@@ -24,7 +24,7 @@
 ```
 
 ## Try it now (pre-release)
-Nothing is published yet, so run the proxy from a clone. It doesn't enforce policy yet (that arrives in M2), but it already proxies stdio transparently and logs every message, with secrets redacted, to SQLite.
+Nothing is published yet, so run the proxy from a clone. It proxies stdio transparently and logs every message to SQLite, with secrets redacted. It also enforces the outbound policy: per-tool allow, deny or approval, argument rules (paths, URLs, regex, JSON Schema) and rate limits. And it pins tool definitions, so a server that silently changes a tool's description (a rug pull) is flagged or blocked. Injection detection on inbound content arrives in M3.
 
 ```bash
 pnpm install && pnpm -F proxy build
@@ -42,7 +42,14 @@ Point your MCP client at the firewall instead of the server, for example in an `
 } } }
 ```
 
-Every message is written to the `audit.db` set in the config, resolved relative to the config file. `--upstream "<command>"` proxies any server command directly.
+Every message is written to the `audit.db` set in the config, resolved relative to the config file. `--upstream "<command>"` proxies any server command directly, in audit-only mode.
+
+Tool pins are created the first time the firewall sees a server's tools. With `pinning.mode: block`, a changed definition is withheld from the model and calls to that tool are refused until you review the change:
+
+```bash
+node packages/proxy/dist/cli.js pins list --config mcp-firewall.yaml
+node packages/proxy/dist/cli.js pins reset filesystem read_text_file --config mcp-firewall.yaml
+```
 
 ## Benchmark
 _Results table goes here after M5 (test split, with baselines)._

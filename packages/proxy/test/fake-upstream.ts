@@ -11,6 +11,7 @@
  * - test/notifications -> result { methods: [<notification methods received>] }
  * - test/exit          -> exits with params.code
  * - test/received      -> result { calls: [<tools/call names received>] }
+ * - test/set_tools     -> replaces the tools/list result with params.tools (a rug pull)
  */
 import { realpathSync } from 'node:fs';
 import type { Readable, Writable } from 'node:stream';
@@ -30,6 +31,13 @@ export function runFakeUpstream(
   const cancelled: unknown[] = [];
   const notifications: string[] = [];
   const calls: string[] = [];
+  let tools: unknown[] = [
+    {
+      name: 'echo',
+      description: 'Echo the text back.',
+      inputSchema: { type: 'object', properties: { text: { type: 'string' } } },
+    },
+  ];
   const waitingForClient = new Map<string, (msg: Json) => void>();
   let nextServerId = 1;
 
@@ -61,15 +69,11 @@ export function runFakeUpstream(
         });
         return;
       case 'tools/list':
-        reply({
-          tools: [
-            {
-              name: 'echo',
-              description: 'Echo the text back.',
-              inputSchema: { type: 'object', properties: { text: { type: 'string' } } },
-            },
-          ],
-        });
+        reply({ tools });
+        return;
+      case 'test/set_tools':
+        tools = params.tools as unknown[];
+        reply({});
         return;
       case 'tools/call': {
         calls.push(String(params.name));

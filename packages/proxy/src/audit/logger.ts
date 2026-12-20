@@ -3,6 +3,7 @@ import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
 import type { ProxyEvent } from '../proxy/session.js';
 import type { Message } from '../protocol/schemas.js';
+import { PINS_SCHEMA } from '../pinning/store.js';
 import { redact, redactString, truncateStrings } from './redact.js';
 
 /**
@@ -54,15 +55,7 @@ CREATE TABLE IF NOT EXISTS detections (
   spans       TEXT    NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS pins (
-  server      TEXT    NOT NULL,
-  tool        TEXT    NOT NULL,
-  sha256      TEXT    NOT NULL,
-  first_seen  INTEGER NOT NULL,
-  approved_by TEXT,
-  PRIMARY KEY (server, tool)
-);
-`;
+${PINS_SCHEMA}`;
 
 export interface EventRow {
   ts: number;

@@ -1,6 +1,7 @@
 import type { Readable, Writable } from 'node:stream';
 import { blockedToolResult, blockedToolResultValue, isStatelessRequest } from '../actions/apply.js';
 import type { Decision, ToolCall } from '../policy/engine.js';
+import type { PinChecker } from '../pinning/pins.js';
 import { Router, type PendingRequest, type Side } from '../protocol/router.js';
 import {
   CancelledParamsSchema,
@@ -31,9 +32,11 @@ export interface ProxyEvent {
   /**
    * `forwarded`: passed on unchanged. `rejected`: invalid, not forwarded. `blocked`: a policy
    * decision stopped it and the firewall answered. `handled`: consumed by the firewall (a cancel
-   * for a call still waiting for approval, which the upstream never saw).
+   * for a call still waiting for approval, which the upstream never saw). `redacted`: forwarded
+   * with content replaced by an explicit notice (a withheld tool definition); `raw` is what
+   * arrived.
    */
-  readonly action: 'forwarded' | 'rejected' | 'blocked' | 'handled';
+  readonly action: 'forwarded' | 'rejected' | 'blocked' | 'handled' | 'redacted';
   readonly reason?: string;
   /** The policy decision for a `tools/call` (one per message; undefined for other messages). */
   readonly decisions?: readonly (Decision | undefined)[];
@@ -65,6 +68,8 @@ export interface SessionOptions {
   approver?: Approver;
   /** Deny an approval that takes longer than this. Default 120 s. */
   approvalTimeoutMs?: number;
+  /** Tool pinning for `tools/list` results. */
+  pins?: PinChecker;
 }
 
 const idKey = (id: RequestId): string => `${typeof id}:${String(id)}`;
@@ -158,7 +163,8 @@ export class ProxySession {
       await this.toClient.write(errorResponse(c.id, c.code, message));
       return;
     }
-    if (this.opts.policy !== undefined && c.messages.some(isToolCall)) {
+    const gated = this.opts.policy !== undefined || this.opts.pins !== undefined;
+    if (gated && c.messages.some(isToolCall)) {
       await this.gate(line, c.messages, c.batch);
       return;
     }
@@ -169,14 +175,23 @@ export class ProxySession {
 
   private decideCall(request: JsonRpcRequest): Decision {
     const policy = this.opts.policy;
-    if (policy === undefined) return { action: 'allow', rule: 'audit-only' };
     const params = request.params;
     const args =
       typeof params === 'object' && !Array.isArray(params) ? params.arguments : undefined;
     const tool = typeof params === 'object' && !Array.isArray(params) ? params.name : undefined;
     if (typeof tool !== 'string') {
-      return { action: 'deny', rule: 'protocol', reason: 'tools/call without a tool name' };
+      return policy === undefined
+        ? { action: 'allow', rule: 'audit-only' }
+        : { action: 'deny', rule: 'protocol', reason: 'tools/call without a tool name' };
     }
+    if (this.opts.pins?.isWithheld(tool) === true) {
+      return {
+        action: 'deny',
+        rule: 'pinning',
+        reason: `the definition of tool "${tool}" changed since it was pinned; review it, then run: mcp-firewall pins reset ${this.opts.server ?? 'upstream'} ${tool}`,
+      };
+    }
+    if (policy === undefined) return { action: 'allow', rule: 'audit-only' };
     const inputSchema = this.toolSchemas.get(tool);
     return policy({
       server: this.opts.server ?? 'upstream',
@@ -357,8 +372,58 @@ export class ProxySession {
       }
       return;
     }
-    this.emitForwarded('server', line, c.messages);
-    await this.toClient.write(line);
+    const related = this.track('server', c.messages);
+    this.learnTools(c.messages, related);
+    const pinned = this.reviewPins(line, c.messages, related, c.batch);
+    this.opts.onEvent?.({
+      from: 'server',
+      raw: line,
+      messages: c.messages,
+      related,
+      action: pinned.out === line ? 'forwarded' : 'redacted',
+      ...(pinned.reason === undefined ? {} : { reason: pinned.reason }),
+      at: this.now(),
+    });
+    await this.toClient.write(pinned.out);
+  }
+
+  /**
+   * Check `tools/list` results against the pins. Returns the line to send: the original bytes,
+   * or (block mode, a definition changed) the same message with the changed tools withheld.
+   */
+  private reviewPins(
+    line: string,
+    messages: readonly Message[],
+    related: readonly (PendingRequest | undefined)[],
+    batch: boolean,
+  ): { out: string; reason?: string } {
+    const pins = this.opts.pins;
+    if (pins === undefined || pins.mode === 'off') return { out: line };
+    const changed: string[] = [];
+    const replacements = new Map<number, readonly unknown[]>();
+    messages.forEach((m, i) => {
+      if (m.kind !== 'result' || related[i]?.method !== 'tools/list') return;
+      const tools = m.message.result.tools;
+      if (!Array.isArray(tools)) return;
+      const review = pins.review(tools as unknown[]);
+      changed.push(...review.changed);
+      if (review.added.length > 0)
+        this.log(`pinned ${String(review.added.length)} new tool(s): ${review.added.join(', ')}`);
+      if (review.replacement !== undefined) replacements.set(i, review.replacement);
+    });
+    if (changed.length === 0) return { out: line };
+    const withheld = replacements.size > 0;
+    const reason = `pinning: tool definition changed since pinned: ${changed.join(', ')} (${withheld ? 'withheld' : 'alert only'})`;
+    this.log(`WARNING ${reason}`);
+    if (!withheld) return { out: line, reason };
+    // Rewrite only the affected results; everything else keeps its parsed value and key order.
+    const parsed = JSON.parse(line) as unknown;
+    const elements = (batch ? parsed : [parsed]) as { result: { tools: unknown } }[];
+    for (const [i, tools] of replacements) {
+      const el = elements[i];
+      if (el !== undefined) el.result.tools = tools;
+    }
+    return { out: JSON.stringify(parsed), reason };
   }
 
   /** Update the router for each message and report what it relates to. */
@@ -405,7 +470,6 @@ export class ProxySession {
     decisions?: readonly (Decision | undefined)[],
   ): void {
     const related = this.track(from, messages);
-    if (from === 'server') this.learnTools(messages, related);
     this.opts.onEvent?.({
       from,
       raw,

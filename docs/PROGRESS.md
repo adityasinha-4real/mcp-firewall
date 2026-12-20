@@ -2,6 +2,25 @@
 
 Newest first. One entry per working session or loop iteration: what changed, what's verified, what's next.
 
+## 2026-12-20: M2 task 4, tool pinning (M2 complete)
+- `pinning/canonical.ts`: canonical JSON (sorted keys, ECMAScript numbers) and `toolDigest`, the sha256 of the definition without `_meta`.
+- `pinning/store.ts`: SQLite `pins` table. Its DDL is shared with the audit schema, plus an in-memory store for tests. `pinning/pins.ts`: `PinChecker` (trust on first use).
+- Session:
+  - `tools/list` results are checked.
+  - `alert`: warn, and the event gets a reason.
+  - `block`: the changed tool becomes a stub with an explicit notice, and calls to it are denied (rule `pinning`). The rewrite keeps the id and the batch shape, and the event is `redacted`.
+- CLI:
+  - `pins list [server]` and `pins reset <server> [tool]`.
+  - The store resolves relative to the config.
+  - An unopenable store with pinning on exits 5 (fail closed).
+- Demo covered by tests:
+  - Within a session: alert passes the definition through, block withholds it, and the poisoned text never reaches the client.
+  - Across real processes: run 1 pins; in run 2 the server serves a poisoned description and it's withheld, the call is blocked, and the audit row says `redacted`; `pins reset` makes run 3 pin the new definition.
+  - Server batch: only the `tools/list` element is rewritten.
+- Also: `test/set_tools` in the fake upstream simulates rug pulls. README updated (what's enforced now, `pins` commands).
+- Tests: 237 in proxy. Lint and typecheck are clean.
+- M2 is done. Next: M3 (detector v1 and corpus).
+
 ## 2026-12-20: M2 task 3, token-bucket rate limits
 - `policy/ratelimit.ts`: per-tool buckets (keyed by tool name) and a per-session bucket (new server-level `rate_limit`). Each has `per_minute` and `per_hour` buckets with continuous refill.
 - It runs after the pure engine and turns over-limit calls into a deny with a retry hint.

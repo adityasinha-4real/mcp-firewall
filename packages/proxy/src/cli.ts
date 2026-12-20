@@ -10,6 +10,8 @@ import type { FirewallConfig } from './config/schema.js';
 import { decide, type ServerPolicy } from './policy/engine.js';
 import { systemEnv } from './policy/env.js';
 import { RateLimiter } from './policy/ratelimit.js';
+import { PinChecker } from './pinning/pins.js';
+import { SqlitePinStore } from './pinning/store.js';
 import { ProxySession } from './proxy/session.js';
 import { exited, spawnUpstream, stopUpstream, type UpstreamSpec } from './upstream/spawn.js';
 
@@ -97,6 +99,23 @@ async function resolveUpstream(opts: ProxyOptions): Promise<Resolved | number> {
   return { spec, config, serverName: name ?? 'upstream' };
 }
 
+/** The pin store, relative to the config file like the audit db. */
+function pinStorePath(configPath: string, config: FirewallConfig): string {
+  return resolve(dirname(resolve(configPath)), config.pinning.store);
+}
+
+function openPins(opts: ProxyOptions, r: Resolved): PinChecker | undefined | number {
+  if (r.config === undefined || r.config.pinning.mode === 'off') return undefined;
+  const path = pinStorePath(opts.config, r.config);
+  try {
+    return new PinChecker(new SqlitePinStore(path), r.serverName, r.config.pinning.mode);
+  } catch (err) {
+    // Pinning was asked for: don't run without it.
+    log(`cannot open the pin store at ${path}: ${String(err)}`);
+    return EXIT_AUDIT;
+  }
+}
+
 /** `audit.db` is relative to the config file: MCP clients start us from arbitrary directories. */
 function openAudit(opts: ProxyOptions, r: Resolved): AuditLogger | number {
   const path =
@@ -125,6 +144,8 @@ async function runProxy(opts: ProxyOptions): Promise<number> {
   if (typeof resolved === 'number') return resolved;
   const audit = openAudit(opts, resolved);
   if (typeof audit === 'number') return audit;
+  const pins = openPins(opts, resolved);
+  if (typeof pins === 'number') return pins;
 
   // No config means audit-only (M1 behaviour); with a config, unlisted tools are denied.
   const serverConfig = resolved.config?.servers[resolved.serverName];
@@ -160,6 +181,7 @@ async function runProxy(opts: ProxyOptions): Promise<number> {
     upstream: { input: child.stdout, output: child.stdin },
     log,
     server: resolved.serverName,
+    ...(pins === undefined ? {} : { pins }),
     policy: (call) => {
       const decision = decide(call, policy, env);
       return limiter === undefined ? decision : limiter.apply(call, decision);
@@ -218,7 +240,58 @@ export function buildProgram(setExitCode: (code: number) => void): Command {
       setExitCode(await checkConfig(opts.config));
     });
 
+  const pinsCmd = program.command('pins').description('inspect or reset tool pins');
+  pinsCmd
+    .command('list')
+    .description('list pinned tool definitions')
+    .option('-c, --config <path>', 'policy file', './mcp-firewall.yaml')
+    .argument('[server]', 'only this server')
+    .action(async (server: string | undefined, opts: { config: string }) => {
+      setExitCode(
+        await pinsCommand(opts.config, (store) => {
+          for (const p of store.list(server)) {
+            process.stdout.write(
+              `${p.server}\t${p.tool}\t${p.sha256.slice(0, 16)}\t${new Date(p.firstSeen).toISOString()}\t${p.approvedBy ?? ''}\n`,
+            );
+          }
+        }),
+      );
+    });
+  pinsCmd
+    .command('reset')
+    .description('forget the pins of a server or one tool; they are pinned again on next sight')
+    .option('-c, --config <path>', 'policy file', './mcp-firewall.yaml')
+    .argument('<server>')
+    .argument('[tool]')
+    .action(async (server: string, tool: string | undefined, opts: { config: string }) => {
+      setExitCode(
+        await pinsCommand(opts.config, (store) => {
+          log(`removed ${String(store.remove(server, tool))} pin(s)`);
+        }),
+      );
+    });
+
   return program;
+}
+
+async function pinsCommand(
+  configPath: string,
+  run: (store: SqlitePinStore) => void,
+): Promise<number> {
+  let config: FirewallConfig;
+  try {
+    config = await loadConfigFile(configPath);
+  } catch (err) {
+    log(err instanceof ConfigError ? err.message : String(err));
+    return EXIT_CONFIG;
+  }
+  const store = new SqlitePinStore(pinStorePath(configPath, config));
+  try {
+    run(store);
+  } finally {
+    store.close();
+  }
+  return EXIT_OK;
 }
 
 export async function main(argv: readonly string[]): Promise<number> {
