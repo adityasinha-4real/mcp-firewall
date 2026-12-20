@@ -7,13 +7,14 @@ Node 22.12+, TypeScript strict, ESM. Tests use vitest; the CLI uses commander. T
 src/
   cli.ts                 # entry: mcp-firewall --config ... --upstream ...
   transport/stdio.ts     # line-delimited JSON-RPC framing, backpressure
-  transport/http.ts      # (M4) Streamable HTTP
+  transport/http.ts      # Streamable HTTP client for url: upstreams (sessions, SSE, fail closed)
   protocol/schemas.ts    # zod schemas for JSON-RPC + MCP messages we inspect
   protocol/router.ts     # id tracking: map request id -> method so we know what a response is
   proxy/session.ts       # pumps both directions: validate, track, forward original bytes
   proxy/aggregator.ts    # --aggregate: several sessions behind one endpoint, server__tool names
   proxy/shadowing.ts     # pure cross-server shadowing detection
   upstream/spawn.ts      # spawn the upstream (cross-spawn / shell for --upstream), spec shutdown
+  upstream/connect.ts    # one interface over spawned (stdio) and url (HTTP) upstreams
   policy/engine.ts       # pure function: (call, policy, state) -> Decision
   policy/pins.ts         # canonical JSON + sha256 tool pinning
   detector/client.ts     # HTTP client, LRU cache, deadline, fail-closed

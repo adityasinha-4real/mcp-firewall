@@ -28,7 +28,12 @@
 ## Proxy modes
 - **stdio wrapper (MVP):** the client config points at `mcp-firewall --upstream "npx @modelcontextprotocol/server-filesystem /tmp"`. The proxy spawns the upstream and pipes both ways.
 - **Aggregator (M4, `--aggregate`):** a single proxy fronts every configured upstream and namespaces tools as `server__tool`. This lets us detect cross-server shadowing. Details are in [Aggregator mode](#aggregator-mode-m4).
-- **Streamable HTTP (M4):** for remote servers.
+- **Streamable HTTP (M4):** for remote servers. A server with `url:` in the config, or `--upstream https://...`, is reached through `src/transport/http.ts` instead of being spawned. The rest of the pipeline is unchanged: `HttpUpstream` looks like a child process to the session.
+  - Each JSON-RPC message is POSTed with `Accept: application/json, text/event-stream`. A `202` means it was accepted. A JSON body or an SSE stream carries the answer, and notifications on the stream are passed on in order.
+  - The proxy keeps the `Mcp-Session-Id` the server assigns, sends `MCP-Protocol-Version` (from `initialize`, or from a stateless request's `_meta`), opens the optional GET stream for server requests, and DELETEs the session on shutdown.
+  - It fails closed. A request that gets no usable answer is answered with a JSON-RPC `-32603` error: unreachable, HTTP error, oversized body, a stream that ends without the response, or an expired session (`404`). It is never left hanging.
+  - Header values can use `${ENV_VAR}`, so tokens stay out of the config file and out of logs. A plain `http://` URL to a host other than localhost logs a warning.
+  - Not yet: resuming a dropped SSE stream with `Last-Event-ID`, OAuth discovery (pass a bearer token in `headers`), and serving the *client* side over HTTP (the proxy still faces its client over stdio).
 
 ## Message handling
 | Direction | Method | Checks |

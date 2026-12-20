@@ -1,4 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -166,6 +168,65 @@ describe('mcp-firewall CLI (real processes over stdio)', { timeout: 30_000 }, ()
       ]),
     );
     expect(sessions.n).toBe(1);
+  });
+
+  it('proxies a Streamable HTTP upstream given as --upstream http://...', async () => {
+    const methods: string[] = [];
+    const server = createServer((req, res) => {
+      let raw = '';
+      req.on('data', (d: Buffer) => (raw += d.toString()));
+      req.on('end', () => {
+        if (req.method !== 'POST') {
+          res.writeHead(405).end();
+          return;
+        }
+        const msg = JSON.parse(raw) as { id?: number; method: string };
+        methods.push(msg.method);
+        if (msg.id === undefined) {
+          res.writeHead(202).end();
+          return;
+        }
+        const result =
+          msg.method === 'initialize'
+            ? {
+                protocolVersion: '2025-11-25',
+                capabilities: {},
+                serverInfo: { name: 'remote', version: '1' },
+              }
+            : { content: [{ type: 'text', text: 'from http' }] };
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        res.end(`data: ${JSON.stringify({ jsonrpc: '2.0', id: msg.id, result })}\n\n`);
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const url = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}/mcp`;
+      const p = runCli([
+        '--config',
+        'does-not-exist.yaml',
+        '--upstream',
+        url,
+        '--audit-db',
+        tempDb(),
+      ]);
+      p.send(initialize);
+      expect((await p.out.next(15_000)).result).toMatchObject({ serverInfo: { name: 'remote' } });
+      p.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+      p.send({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'x', arguments: {} } });
+      expect(await p.out.next()).toMatchObject({
+        id: 1,
+        result: { content: [{ text: 'from http' }] },
+      });
+      p.child.stdin.end();
+      const code = await p.exit;
+      // No crash on exit (a libuv assertion on Windows when exiting mid socket close).
+      expect(p.stderr()).not.toMatch(/Assertion failed/u);
+      expect(code).toBe(0);
+      expect(methods).toEqual(['initialize', 'notifications/initialized', 'tools/call']);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
   });
 
   it('spawns the server from the config file', async () => {

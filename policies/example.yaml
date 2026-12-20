@@ -69,3 +69,12 @@ servers:
       create_or_update_file: { action: require_approval }
       push_files: { action: require_approval }
       "*": { action: allow }
+
+  # A remote server over Streamable HTTP: url instead of command. Header values may read
+  # ${ENV_VAR} so tokens stay out of this file.
+  # issues:
+  #   url: https://mcp.example.com/mcp
+  #   headers:
+  #     authorization: "Bearer ${ISSUES_TOKEN}"
+  #   tools:
+  #     "*": { action: allow }

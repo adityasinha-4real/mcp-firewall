@@ -2,6 +2,19 @@
 
 Newest first. One entry per working session or loop iteration: what changed, what's verified, what's next.
 
+## 2026-12-21: M4 task 3 (part 2 of 2), Streamable HTTP upstreams
+- A server can now be remote: `url:` (plus optional `headers:` with `${ENV_VAR}` expansion) in the config, or `--upstream https://...`. It works in single-server and `--aggregate` mode. Config validation requires exactly one of `command` or `url`.
+- `src/transport/http.ts` (`HttpUpstream`) has the same line-stream shape as a child process, so policy, pins, detection and audit apply unchanged:
+  - POST per message, with JSON or SSE answers;
+  - `Mcp-Session-Id` and `MCP-Protocol-Version` headers, the GET stream for server requests, and DELETE on close;
+  - a capped SSE parser.
+- It fails closed: a JSON-RPC `-32603` error answers any request left without an answer (unreachable server, HTTP error, oversized body, a truncated stream, an expired session).
+- `src/upstream/connect.ts` puts both kinds of upstream behind one interface for the CLI.
+- Found by the new e2e test: on Windows, `process.exit` during an HTTP socket close tripped a libuv assertion (`async.c:76`). The CLI now sets `exitCode` and exits on the next turn.
+- Tests: 11 HTTP transport tests (against a local Streamable HTTP server, including policy under a real `ProxySession`), 4 config tests and 1 CLI e2e test. Proxy suite: 335 passed.
+- Known gaps: no `Last-Event-ID` resumption and no OAuth discovery (pass a bearer header), and the proxy still faces its client over stdio only.
+- The M4 aggregator + HTTP task is ticked in ROADMAP.md.
+
 ## 2026-12-21: M4 task 3 (part 1 of 2), aggregator mode and shadowing detection
 - `mcp-firewall --aggregate` serves every configured server as one endpoint (docs/ARCHITECTURE.md#aggregator-mode-m4). Each server keeps its own `ProxySession`, so its policy, pins, detection and audit are unchanged. The new `Aggregator` sits in front of the sessions:
   - it merges handshakes (`initialize`, `server/discover`) and paged listings;

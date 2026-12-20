@@ -174,6 +174,47 @@ describe('config loader: unknown actions', () => {
   });
 });
 
+describe('config loader: remote (Streamable HTTP) servers', () => {
+  it('accepts a url server with headers', () => {
+    const cfg = parseConfig(
+      withChange('servers.remote', {
+        url: 'https://mcp.example.com/mcp',
+        headers: { authorization: 'Bearer ${TOKEN}' },
+        tools: {},
+      }),
+      'test.yaml',
+    );
+    expect(cfg.servers.remote?.url).toBe('https://mcp.example.com/mcp');
+    expect(cfg.servers.remote?.command).toBeUndefined();
+  });
+
+  it('needs exactly one of command or url', () => {
+    expect(issuesOf(withChange('servers.remote', { tools: {} }))[0]?.message).toMatch(
+      /exactly one/u,
+    );
+    expect(
+      issuesOf(withChange('servers.remote', { command: 'x', url: 'https://example.com/mcp' }))[0]
+        ?.message,
+    ).toMatch(/exactly one/u);
+  });
+
+  it('rejects headers without a url, and non-http urls', () => {
+    expect(
+      issuesOf(withChange('servers.remote', { command: 'x', headers: { a: 'b' } }))[0]?.message,
+    ).toMatch(/headers only apply/u);
+    expect(
+      issuesOf(withChange('servers.remote', { url: 'file:///etc/passwd' })).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it('defaults aggregator shadowing to block and rejects unknown modes', () => {
+    expect(parseConfig(exampleText, 'test.yaml').aggregator.shadowing).toBe('block');
+    expect(issuesOf(withChange('aggregator', { shadowing: 'maybe' }))[0]?.path).toBe(
+      'aggregator.shadowing',
+    );
+  });
+});
+
 describe('config loader: other invalid files', () => {
   it('rejects typos in rule keys instead of silently ignoring them', () => {
     const issues = issuesOf(

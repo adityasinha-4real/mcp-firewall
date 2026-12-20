@@ -131,16 +131,28 @@ const serverName = z
     error: 'server names must not contain "__" (reserved for tool namespacing)',
   });
 
-export const ServerConfigSchema = z.strictObject({
-  command: z.string().min(1),
-  args: z.array(z.string()).default([]),
-  env: z.record(z.string(), z.string()).optional(),
-  /** Argument rules for every tool of this server, by argument name (e.g. any `path`). */
-  arg_rules: z.record(z.string().min(1), ArgRuleSchema).optional(),
-  /** Limit for all tool calls of this server in one proxy session. */
-  rate_limit: RateLimitSchema.optional(),
-  tools: z.record(z.string().min(1), ToolPolicySchema).default({}),
-});
+export const ServerConfigSchema = z
+  .strictObject({
+    /** A local server: the executable to spawn (stdio). */
+    command: z.string().min(1).optional(),
+    args: z.array(z.string()).default([]),
+    env: z.record(z.string(), z.string()).optional(),
+    /** A remote server: its Streamable HTTP endpoint. */
+    url: z.url({ protocol: /^https?$/ }).optional(),
+    /** HTTP headers for `url`; values may use `${ENV_VAR}` so secrets stay out of this file. */
+    headers: z.record(z.string().min(1), z.string()).optional(),
+    /** Argument rules for every tool of this server, by argument name (e.g. any `path`). */
+    arg_rules: z.record(z.string().min(1), ArgRuleSchema).optional(),
+    /** Limit for all tool calls of this server in one proxy session. */
+    rate_limit: RateLimitSchema.optional(),
+    tools: z.record(z.string().min(1), ToolPolicySchema).default({}),
+  })
+  .refine((s) => (s.command === undefined) !== (s.url === undefined), {
+    error: 'a server needs exactly one of command (stdio) or url (Streamable HTTP)',
+  })
+  .refine((s) => s.headers === undefined || s.url !== undefined, {
+    error: 'headers only apply to a url server',
+  });
 
 /** Aggregator mode (`mcp-firewall --aggregate`): every configured server behind one endpoint. */
 export const AggregatorConfigSchema = z.strictObject({

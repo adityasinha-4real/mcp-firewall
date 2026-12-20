@@ -17,7 +17,8 @@ import { SqlitePinStore } from './pinning/store.js';
 import { PassThrough } from 'node:stream';
 import { Aggregator } from './proxy/aggregator.js';
 import { ProxySession } from './proxy/session.js';
-import { exited, spawnUpstream, stopUpstream, type UpstreamSpec } from './upstream/spawn.js';
+import { connectUpstream, type UpstreamTarget } from './upstream/connect.js';
+import { expandHeaders } from './transport/http.js';
 
 /**
  * CLI entry point. stdout is reserved for the MCP protocol, so every human-facing message,
@@ -54,15 +55,44 @@ interface ProxyOptions {
 }
 
 interface Resolved {
-  spec: UpstreamSpec;
+  target: UpstreamTarget;
   config: FirewallConfig | undefined;
   serverName: string;
 }
 
-function specFor(server: ServerConfig): UpstreamSpec {
-  return server.env === undefined
-    ? { command: server.command, args: server.args }
-    : { command: server.command, args: server.args, env: server.env };
+/** Where a configured server lives. Throws if a header needs an unset environment variable. */
+function targetFor(server: ServerConfig): UpstreamTarget {
+  if (server.url !== undefined) {
+    const host = new URL(server.url).hostname;
+    if (server.url.startsWith('http:') && !['localhost', '127.0.0.1', '[::1]'].includes(host))
+      log(`WARNING ${server.url} is plain HTTP: traffic and any credentials travel unencrypted`);
+    return {
+      kind: 'http',
+      url: server.url,
+      headers: expandHeaders(server.headers ?? {}, process.env),
+    };
+  }
+  const command = server.command ?? '';
+  return {
+    kind: 'spawn',
+    spec:
+      server.env === undefined
+        ? { command, args: server.args }
+        : { command, args: server.args, env: server.env },
+  };
+}
+
+function resolvedFor(
+  config: FirewallConfig,
+  name: string,
+  server: ServerConfig,
+): Resolved | number {
+  try {
+    return { target: targetFor(server), config, serverName: name };
+  } catch (err) {
+    log(`server "${name}": ${err instanceof Error ? err.message : String(err)}`);
+    return EXIT_CONFIG;
+  }
 }
 
 /** Decide what to spawn. Returns an exit code on a config problem. */
@@ -89,11 +119,24 @@ async function resolveUpstream(opts: ProxyOptions): Promise<Resolved | number> {
   const server = name === undefined ? undefined : config?.servers[name];
 
   if (opts.upstream !== undefined) {
-    const spec: UpstreamSpec =
-      server?.env === undefined
-        ? { commandLine: opts.upstream }
-        : { commandLine: opts.upstream, env: server.env };
-    return { spec, config, serverName: name ?? 'upstream' };
+    if (/^https?:\/\//iu.test(opts.upstream)) {
+      return {
+        target: { kind: 'http', url: opts.upstream, headers: {} },
+        config,
+        serverName: name ?? 'upstream',
+      };
+    }
+    return {
+      target: {
+        kind: 'spawn',
+        spec:
+          server?.env === undefined
+            ? { commandLine: opts.upstream }
+            : { commandLine: opts.upstream, env: server.env },
+      },
+      config,
+      serverName: name ?? 'upstream',
+    };
   }
   if (server === undefined) {
     log(
@@ -103,7 +146,7 @@ async function resolveUpstream(opts: ProxyOptions): Promise<Resolved | number> {
     );
     return EXIT_CONFIG;
   }
-  return { spec: specFor(server), config, serverName: name ?? 'upstream' };
+  return config === undefined ? EXIT_CONFIG : resolvedFor(config, name ?? 'upstream', server);
 }
 
 /** The pin store, relative to the config file like the audit db. */
@@ -252,18 +295,22 @@ async function runAggregate(opts: ProxyOptions): Promise<number> {
   };
   const own = openAudit(
     opts,
-    { spec: { commandLine: '' }, config, serverName: 'mcp-firewall' },
+    { target: { kind: 'spawn', spec: { commandLine: '' } }, config, serverName: 'mcp-firewall' },
     sessionId,
   );
   if (typeof own === 'number') return own;
   audits.push(own);
 
   const detector = openDetectorClient(config);
-  const children: ReturnType<typeof spawnUpstream>[] = [];
+  const upstreams: ReturnType<typeof connectUpstream>[] = [];
   const members: { name: string; input: PassThrough; output: PassThrough }[] = [];
   const failed = new Set<string>();
   for (const [name, server] of Object.entries(config.servers)) {
-    const r: Resolved = { spec: specFor(server), config, serverName: name };
+    const r = resolvedFor(config, name, server);
+    if (typeof r === 'number') {
+      closeAll();
+      return r;
+    }
     const audit = openAudit(opts, r, sessionId);
     if (typeof audit === 'number') {
       closeAll();
@@ -276,17 +323,19 @@ async function runAggregate(opts: ProxyOptions): Promise<number> {
       return pins;
     }
     const detection = openInspector(r, detector);
-    const child = spawnUpstream(r.spec);
-    child.once('error', (err) => {
-      failed.add(name);
-      log(`cannot start server "${name}": ${err.message}`);
+    const up = connectUpstream(r.target, (m) => {
+      log(`${name}: ${m}`);
     });
-    children.push(child);
+    void up.failed.then((why) => {
+      failed.add(name);
+      log(`cannot start server "${name}": ${why}`);
+    });
+    upstreams.push(up);
     const toSession = new PassThrough();
     const fromSession = new PassThrough();
     new ProxySession({
       client: { input: toSession, output: fromSession },
-      upstream: { input: child.stdout, output: child.stdin },
+      upstream: { input: up.input, output: up.output },
       log: (m) => {
         log(`${name}: ${m}`);
       },
@@ -314,7 +363,7 @@ async function runAggregate(opts: ProxyOptions): Promise<number> {
   });
   const { clientDone, membersDone } = aggregator.start();
   const stopAll = (graceMs?: number): Promise<unknown> =>
-    Promise.all(children.map((c) => stopUpstream(c, graceMs === undefined ? {} : { graceMs })));
+    Promise.all(upstreams.map((u) => u.stop(graceMs)));
   void clientDone.then(() => stopAll());
   const onSignal = (): void => {
     void stopAll(0);
@@ -322,7 +371,7 @@ async function runAggregate(opts: ProxyOptions): Promise<number> {
   process.once('SIGINT', onSignal);
   process.once('SIGTERM', onSignal);
 
-  await Promise.all([membersDone, ...children.map((c) => exited(c).catch(() => undefined))]);
+  await Promise.all([membersDone, ...upstreams.map((u) => u.done)]);
   await aggregator.flush();
   detector.close();
   closeAll();
@@ -341,17 +390,15 @@ async function runProxy(opts: ProxyOptions): Promise<number> {
   const policy = buildPolicy(resolved);
   const detection = openInspector(resolved);
 
-  const child = spawnUpstream(resolved.spec);
-  const spawnFailed = new Promise<number>((resolve) => {
-    child.once('error', (err) => {
-      log(`cannot start upstream: ${err.message}`);
-      resolve(EXIT_UPSTREAM);
-    });
+  const up = connectUpstream(resolved.target, log);
+  const spawnFailed = up.failed.then((why) => {
+    log(`cannot start upstream: ${why}`);
+    return EXIT_UPSTREAM;
   });
 
   const session = new ProxySession({
     client: { input: process.stdin, output: process.stdout },
-    upstream: { input: child.stdout, output: child.stdin },
+    upstream: { input: up.input, output: up.output },
     log,
     server: resolved.serverName,
     ...(pins === undefined ? {} : { pins }),
@@ -365,16 +412,16 @@ async function runProxy(opts: ProxyOptions): Promise<number> {
   const { clientDone, serverDone } = session.start();
 
   // Client went away: run the shutdown sequence on the upstream.
-  void clientDone.then(() => stopUpstream(child));
+  void clientDone.then(() => up.stop());
   const onSignal = (): void => {
-    void stopUpstream(child, { graceMs: 0 });
+    void up.stop(0);
   };
   process.once('SIGINT', onSignal);
   process.once('SIGTERM', onSignal);
 
   const outcome = await Promise.race([
     spawnFailed,
-    Promise.all([serverDone, exited(child)]).then(([, exit]) => exit),
+    Promise.all([serverDone, up.done]).then(([, exit]) => exit),
   ]);
   await session.flush();
   detection?.client.close();
@@ -398,7 +445,10 @@ export function buildProgram(setExitCode: (code: number) => void): Command {
   program
     .option('-c, --config <path>', 'policy file', './mcp-firewall.yaml')
     .option('-s, --server <name>', 'server from the config to proxy')
-    .option('-u, --upstream <command>', 'upstream MCP server command line (overrides the config)')
+    .option(
+      '-u, --upstream <command>',
+      'upstream MCP server: a command line, or an http(s):// Streamable HTTP endpoint (overrides the config)',
+    )
     .option('--audit-db <path>', 'audit database (overrides audit.db in the config)')
     .option(
       '-a, --aggregate',
@@ -499,6 +549,10 @@ function isEntryPoint(): boolean {
 }
 
 if (isEntryPoint()) {
+  const code = await main(process.argv.slice(2));
   // Exit explicitly: an open stdin would otherwise keep the process alive after the upstream exits.
-  process.exit(await main(process.argv.slice(2)));
+  // Wait one turn first so sockets being closed (HTTP upstreams) finish closing: exiting mid-close
+  // trips a libuv assertion on Windows.
+  process.exitCode = code;
+  setTimeout(() => process.exit(code), 50);
 }
