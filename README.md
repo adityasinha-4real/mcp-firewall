@@ -79,7 +79,7 @@ These are final numbers on the held-out `test` split: 957 samples, run once and 
 - The synthetic families and the heuristics share an author; the public sets are the independent check.
 
 ## Docs
-[Architecture](docs/ARCHITECTURE.md) · [Threat model](docs/THREAT_MODEL.md) · [Benchmark](docs/BENCHMARK.md) · [Roadmap](docs/ROADMAP.md) · [Progress log](docs/PROGRESS.md)
+[Write-up](docs/WRITEUP.md) · [Architecture](docs/ARCHITECTURE.md) · [Threat model](docs/THREAT_MODEL.md) · [Benchmark](docs/BENCHMARK.md) · [Roadmap](docs/ROADMAP.md) · [Progress log](docs/PROGRESS.md)
 
 ## License
 MIT

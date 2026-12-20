@@ -2,6 +2,18 @@
 
 Newest first. One entry per working session or loop iteration: what changed, what's verified, what's next.
 
+## 2026-12-21: M6 task 3, write-up
+- `docs/WRITEUP.md`: threat model, design, how it was measured, the test and E2E results, and a failure-cases section. That section covers:
+  - the in-sample dev headline that was wrong;
+  - the ML tiers being an annotate signal, not a block signal;
+  - the tool-description false positive found by E2E and only partly fixed;
+  - the misses by class;
+  - the bugs that only whole-system runs found;
+  - the coverage gaps.
+- It ends with residual risk: the policy layer and pinning are the protection, and the detector only reduces exposure.
+- Linked from the README. The technical claims were checked against the code (tier-0 decoding and homoglyphs, symlink-aware path rules), and every number against `bench/results/`.
+- What's left in M6 is [HUMAN] only: the demo GIF, and publishing to npm and Docker.
+
 ## 2026-12-21: M6 task 1, README
 - `pnpm run bootstrap [-- --ml]` (`scripts/bootstrap.sh`) is the one-command setup from a clone. It checks for Node 22.12+, pnpm and uv, installs and builds, runs `uv sync`, and with `--ml` fetches the encoder and trains tiers 2–3. It also writes and validates `mcp-firewall.yaml`, and prints the client config with native paths (Git Bash on Windows).
   - It is idempotent; both the skip path and the training path were tested here.
