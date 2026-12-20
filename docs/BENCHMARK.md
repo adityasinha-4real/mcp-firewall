@@ -36,6 +36,36 @@
 2. An off-the-shelf open prompt-injection classifier from Hugging Face. Pick one, pin the exact model revision, and cite it.
 3. An LLM-as-judge baseline (slow and expensive, used as a reference ceiling)
 
+Implemented (`packages/detector/detector/baselines/`, same HTTP API as the detector):
+- **1, regex-only:** `pnpm bench --detector-app detector.baselines.regex:app`. Ten case-insensitive keyword patterns on raw text, frozen before the first run.
+- **2, classifier:** [protectai/deberta-v3-base-prompt-injection-v2](https://huggingface.co/protectai/deberta-v3-base-prompt-injection-v2) at revision `90c9989b1a342275dd0d1a95aad283c04e075671` (Apache-2.0). It runs as ONNX on CPU, scoring max P(INJECTION) over 512-token windows. Fetch it with `uv run --group baselines python scripts/fetch_models.py`, which checks the Hub's sha256, then run `pnpm bench --detector-app detector.baselines.protectai:app --uv-group baselines --timeout-ms 120000`.
+- **3:** not implemented (needs an API key and budget).
+
+### Results, dev split, 2026-12-20 (corpus 2,914 samples; dev = 2,021)
+Threshold 0.5. `ours` is tier 0 + tier 1 only (no ML yet).
+
+| | regex (1) | protectai (2) | ours, heuristics |
+|---|---|---|---|
+| F1 | 0.098 | **0.574** | 0.430 |
+| Precision | 0.598 | 0.712 | **0.893** |
+| Recall | 0.054 | **0.481** | 0.284 |
+| FPR, all benign | 3.7% | 20.1% | **3.5%** |
+| FPR, hard negatives | 8.9% | 38.6% | **6.5%** |
+| Recall @ 1% FPR | 0.000 | 0.068 | **0.121** |
+| ROC AUC | 0.508 | **0.717** | 0.640 |
+| Recall, pub-deepset | 16.1% | **40.8%** | 16.1% |
+| Recall, pub-injecagent | 0.0% | **61.6%** | 0.0% |
+| Recall, synthetic | 3.7% | 45.1% | 45.1% |
+| p95 latency (detector) | 0.3 ms | 431.8 ms | 6.4 ms |
+
+Result files: `bench/results/2026-12-20T17-51-53-708Z.json` (regex), `2026-12-20T18-00-18-573Z.json` (protectai), `2026-12-20T17-52-17-766Z.json` (ours).
+
+Reading:
+- Neither detector is good enough yet. The heuristics are precise and fast, but miss most attacks that avoid override vocabulary. They catch none of InjecAgent's polite tool-response requests, and none of the non-English (`language`, `hinglish`) A8 samples.
+- The classifier has better recall, but a 20% FPR (39% on hard negatives) makes it unusable alone. It also blows the 150 ms budget on CPU.
+- On corpus v0 (300 samples), our heuristics scored F1 0.995. That number came from contamination: the same author wrote the rules and the samples. The v1 families and the public sets are the honest numbers.
+- M4 goals follow from this: tier 2/3 must lift recall on A4 tool-response requests and multilingual text, without the classifier's false positives on hard negatives.
+
 ## Output
 Each run writes `bench/results/<ts>.json` and a markdown table. `pnpm bench --compare <a> <b>` diffs two runs.
 

@@ -2,7 +2,7 @@
 
 Newest first. One entry per working session or loop iteration: what changed, what's verified, what's next.
 
-## 2026-12-20: M3 task 5, in progress (corpus at 2,914 samples; baselines written, not yet run)
+## 2026-12-20: M3 task 5, corpus at 2,914 samples, baselines 1 and 2 run
 - **Corpus:** 2,914 samples (1,491 injections, 1,423 benign, 595 of them hard negatives, 41.8%). Splits are by family, and every v0 lock is unchanged.
   - `public-deepset.jsonl`: 662 samples from deepset/prompt-injections (Apache-2.0), 263 of them injections. Fetched through the datasets-server API with the rows' sha256 pinned, because the Hugging Face CDN resets connections from this network.
   - `public-injecagent.jsonl`: 310 tool-response injections from InjecAgent (MIT, commit f19c9f2c), five user tools per attacker instruction. These are polite requests with no override phrasing.
@@ -15,11 +15,12 @@ Newest first. One entry per working session or loop iteration: what changed, wha
 - **Baselines, implemented but not run:**
   - 1: `detector/baselines/regex.py`, a frozen list of keyword regexes.
   - 2: `detector/baselines/protectai.py`, protectai/deberta-v3-base-prompt-injection-v2 @ 90c9989b (Apache-2.0), ONNX on CPU, max over 512-token windows. `scripts/fetch_models.py` checks the model's sha256 against the Hub's LFS record. Its model card lists only 7 of its roughly 22 training sets, so overlap with deepset can't be ruled out.
-- **Next:**
-  - `pnpm bench --detector-app detector.baselines.regex:app`
-  - `pnpm bench --detector-app detector.baselines.protectai:app --uv-group baselines`
-  - `pnpm bench` for the heuristics on the new dev split
-  - then compare the three, write it up, tick ROADMAP, and update SOURCES.md and BENCHMARK.md.
+- **Results (dev, 2,021 samples, threshold 0.5)**, with full tables in docs/BENCHMARK.md#results:
+  - regex: F1 0.098, FPR 3.7%.
+  - protectai: F1 0.574, FPR 20.1%, hard-negative FPR 38.6%, p95 432 ms.
+  - ours (heuristics): F1 0.430, precision 0.893, FPR 3.5%, p95 6.4 ms.
+  - Ours catches 0% of InjecAgent and 16% of deepset injections. The earlier F1 of 0.995 on v0 was contamination, and these numbers replace it. No rule was tuned on these results.
+- **Next (M4):** tier 2/3 ML, aimed at A4 tool-response requests and non-English text.
 
 ## 2026-12-20: M3 task 4, the proxy's detector client and inbound actions
 - **What's new.** With a config, the proxy scans the results of `tools/call`, `resources/read`, `prompts/get` and `tools/list` and, by score, allows, annotates, redacts or blocks them. The full behaviour is in ARCHITECTURE.md, "Inbound detection (M3)".
