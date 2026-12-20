@@ -57,6 +57,21 @@
   - A `notifications/cancelled` for it ends the wait, sends no reply and isn't forwarded (`decision = 'handled'`).
   - A timeout (120 s) or an approver error denies the call.
   - The human-facing approver is not built yet; see `docs/BLOCKERS.md`.
+- **Argument rules.** They're checked for `allow` and `require_approval` calls, and a call that breaks one is denied without asking anyone. In order:
+  1. The server-wide `arg_rules`, keyed by argument name. They apply to every tool of the server, because a rule on `read_file` alone misses `read_text_file`, `read_multiple_files` and the rest.
+  2. The tool's own `args`.
+  3. The tool's advertised `inputSchema`, learned from `tools/list` results. A schema that won't compile is skipped.
+  4. An optional `schema` in the tool's policy, which must compile when the config loads.
+  - An array argument is checked element by element. A rule on an argument that isn't present is skipped.
+  - Rule kinds:
+    - **Path globs.** The value is canonicalised: `~` and `file://` are expanded, it's resolved against the proxy's cwd, `..` is removed, and the existing prefix is `realpath`'d. That last step resolves symlinks, junctions and Windows 8.3 short names.
+      - `deny_globs` are tested against both the lexical and the resolved form.
+      - `allow_globs` are tested against the resolved form, so a symlink inside an allowed directory can't escape it.
+      - Matching is case-insensitive on Windows and macOS. A directory also matches `dir/**`.
+    - **URL hosts.** Only `http` and `https` are accepted. The host goes through WHATWG URL parsing, which normalizes `127.1`, `0x7f000001` and `2130706433`. IPv4-mapped IPv6 is unwrapped and a trailing dot is dropped. Patterns can be an exact host, `*.suffix` (subdomains only), an IP, or an IPv4 CIDR.
+    - **Regex.** Strings are tested as they are; other values are tested as JSON.
+  - **Known limit.** Host rules see names, not DNS answers, so `127.0.0.1.nip.io` passes a `127.0.0.0/8` deny. Closing that needs resolution at call time (planned with network egress rules). Use `allow_hosts` where you can.
+  - Policy code stays pure: the filesystem and the JSON Schema compiler (Ajv, draft 2020-12 or draft-07 by `$schema`) come in through `PolicyEnv` (`policy/env.ts`).
 - **Legacy batches.** A batch containing any call that isn't allowed is refused whole, because forwarding original bytes means it can't be split. Every request in it gets an answer.
 
 Possible actions on inbound content: `allow`, `annotate` (prefix content with a warning block the model sees), `redact` (replace flagged spans), `block` (return `isError: true` with a reason). Which action applies depends on score thresholds set in the policy.

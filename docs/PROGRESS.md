@@ -2,6 +2,24 @@
 
 Newest first. One entry per working session or loop iteration: what changed, what's verified, what's next.
 
+## 2026-12-20: M2 task 2, argument rules
+- `policy/args.ts` (pure) adds path globs, URL host allow/deny and regex. `policy/env.ts` holds the real filesystem and Ajv, passed in as `PolicyEnv`.
+- Config:
+  - New server-level `arg_rules` apply to every tool. A tool-only rule was easy to bypass with a sibling tool.
+  - New per-tool `schema` must compile when the config loads.
+  - `policies/example.yaml` now uses `arg_rules` (path, paths, source, destination) and a fuller SSRF deny list.
+- The proxy learns each tool's `inputSchema` from `tools/list` and checks calls against it.
+- Bypasses covered by tests:
+  - Paths: `~`, `..` traversal, `file://` URLs, a junction inside an allowed directory pointing out, a not-yet-existing file behind a symlink, case and separator variants on Windows, the bare `.ssh` directory, NUL bytes, and arrays.
+  - Hosts: `127.1`, hex, decimal and octal IPv4, `[::1]` long form, IPv4-mapped IPv6 in both notations, a trailing dot, upper case, userinfo, CIDR ranges, and non-http schemes.
+- Bug found: on Windows the temp dir resolved to an 8.3 short name (`ADITYA~1`), so `allow_globs` saw two spellings of the same path.
+  - Fix: `realpathSync.native`, and the home directory is canonicalized too.
+  - `allow_globs` now checks only the resolved path.
+- E2E against the real filesystem server: `.ssh` was blocked through `read_text_file`, `read_multiple_files` and `list_directory`, and through `..` traversal. A junction escape was blocked, and an `inputSchema` violation (`head: "ten"`) was blocked. Neither secret appeared in any response, and ordinary reads still work.
+- Known limit (documented): host rules don't resolve DNS, so `127.0.0.1.nip.io` passes.
+- Tests: 212 in proxy. Lint and typecheck are clean.
+- Next: token-bucket rate limits.
+
 ## 2026-12-20: M2 task 1, per-tool allow / deny / require_approval
 - `policy/engine.ts` (pure): an exact name wins, then `"*"`; unlisted tools are denied, and prototype-key tool names can't slip through.
 - Session gate: a blocked call gets an `isError` result (with `resultType` for 2026-07-28) and never reaches the upstream.

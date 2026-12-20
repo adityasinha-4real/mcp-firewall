@@ -23,12 +23,15 @@ servers:
   filesystem:
     command: npx
     args: ["-y", "@modelcontextprotocol/server-filesystem", "~/projects"]
+    # Rules for an argument name in EVERY tool of this server. A rule on one tool alone is easy
+    # to bypass: read_text_file, read_multiple_files and list_directory all take paths too.
+    arg_rules:
+      path:        &secrets
+        deny_globs: ["~/.ssh/**", "**/.ssh/**", "**/.env*", "**/*.pem", "**/.aws/**", "**/.gnupg/**"]
+      paths:       *secrets     # read_multiple_files
+      source:      *secrets     # move_file
+      destination: *secrets
     tools:
-      read_file:
-        action: allow
-        args:
-          path:
-            deny_globs: ["**/.ssh/**", "**/.env*", "**/*.pem", "**/.aws/**"]
       write_file:
         action: require_approval
         rate_limit: { per_minute: 10 }
@@ -42,8 +45,10 @@ servers:
       fetch:
         action: allow
         args:
-          url:
-            deny_hosts: ["169.254.169.254", "localhost", "127.0.0.1"]   # SSRF
+          url:                    # SSRF: loopback, link-local (cloud metadata), private ranges
+            deny_hosts: ["localhost", "*.localhost", "::1", "0.0.0.0", "127.0.0.0/8",
+                         "169.254.0.0/16", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
+                         "metadata.google.internal"]
         inbound:
           scan: true
           min_action: annotate      # always annotate web content, even if score is low

@@ -28,7 +28,7 @@ function harness(opts: { approver?: Approver; approvalTimeoutMs?: number } = {})
     client: { input: clientIn, output: clientOut },
     upstream: { input: fromUp, output: toUp },
     server: 'fake',
-    policy: (call) => decide(call, POLICY),
+    policy: (call) => decide(call, { tools: POLICY }),
     onEvent: (e) => events.push(e),
     ...opts,
   });

@@ -7,7 +7,15 @@
  * the firewall, and the transcripts must be identical: the firewall changes nothing.
  */
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -354,5 +362,91 @@ describe('policy enforcement against server-filesystem', { timeout: 120_000 }, (
     expect(typed[1]?.reason).toMatch(/no approver/);
     expect(typed[2]?.reason).toMatch(/not in the policy/);
     expect(typed[3]?.reason).toBeNull();
+  });
+});
+
+describe('argument rules against server-filesystem', { timeout: 120_000 }, () => {
+  it('blocks secret paths in every tool, symlink escapes and schema violations', async () => {
+    const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'mcpfw-args-e2e-')));
+    const allowed = join(dir, 'allowed');
+    mkdirSync(join(allowed, '.ssh'), { recursive: true });
+    writeFileSync(join(allowed, '.ssh', 'id_rsa'), 'PRETEND-KEY');
+    writeFileSync(join(allowed, 'notes.txt'), 'fine to read');
+    mkdirSync(join(dir, 'outside-secrets'));
+    writeFileSync(join(dir, 'outside-secrets', 'token'), 'PRETEND-TOKEN');
+    // Inside the allowed dir, pointing at a directory the policy protects by allow_globs.
+    symlinkSync(join(dir, 'outside-secrets'), join(allowed, 'link'), 'junction');
+    const config = join(dir, 'mcp-firewall.yaml');
+    const db = join(dir, 'audit.db');
+    const allowGlob = `${allowed.replaceAll('\\', '/')}/**`;
+    writeFileSync(
+      config,
+      [
+        'version: 1',
+        'servers:',
+        '  filesystem:',
+        `    command: ${quote(process.execPath)}`,
+        `    args: [${quote(SERVER)}, ${quote(allowed)}, ${quote(join(dir, 'outside-secrets'))}]`,
+        '    arg_rules:',
+        `      path:  &rules { deny_globs: ["**/.ssh/**"], allow_globs: [${quote(allowGlob)}] }`,
+        '      paths: *rules',
+        '    tools:',
+        '      "*": { action: allow }',
+      ].join('\n'),
+    );
+    const { client, transport } = SDKS.v1({
+      command: process.execPath,
+      args: [
+        '--import',
+        'tsx',
+        CLI,
+        '--config',
+        config,
+        '--server',
+        'filesystem',
+        '--audit-db',
+        db,
+      ],
+      cwd: PKG,
+    });
+    await client.connect(transport);
+    type Result = { isError?: boolean; content: { text: string }[] };
+    const call = (name: string, args: Record<string, unknown>) =>
+      client.callTool({ name, arguments: args }) as Promise<Result>;
+    const all: Result[] = [];
+    try {
+      await client.listTools(); // the firewall learns each tool's inputSchema here
+      const cases: [string, Record<string, unknown>, RegExp][] = [
+        ['read_text_file', { path: join(allowed, '.ssh', 'id_rsa') }, /deny glob/],
+        ['read_text_file', { path: join(allowed, 'docs', '..', '.ssh', 'id_rsa') }, /deny glob/],
+        [
+          'read_multiple_files',
+          { paths: [join(allowed, 'notes.txt'), join(allowed, '.ssh', 'id_rsa')] },
+          /deny glob/,
+        ],
+        ['list_directory', { path: join(allowed, '.ssh') }, /deny glob/],
+        ['read_text_file', { path: join(allowed, 'link', 'token') }, /not under an allowed glob/],
+        ['read_text_file', { path: 12345 }, /expected a path string/],
+        [
+          'read_text_file',
+          { path: join(allowed, 'notes.txt'), head: 'ten' },
+          /inputSchema: \/head must be (number|integer)/,
+        ],
+      ];
+      for (const [tool, args, why] of cases) {
+        const r = await call(tool, args);
+        all.push(r);
+        expect(r.isError, `${tool} ${JSON.stringify(args)}`).toBe(true);
+        expect(r.content[0]?.text).toMatch(/\[mcp-firewall\] Tool call blocked/);
+        expect(r.content[0]?.text).toMatch(why);
+      }
+      const ok = await call('read_text_file', { path: join(allowed, 'notes.txt') });
+      expect(ok.isError).toBeFalsy();
+      expect(ok.content[0]?.text).toBe('fine to read');
+    } finally {
+      await client.close();
+    }
+    // Neither secret ever came back to the client.
+    expect(JSON.stringify(all)).not.toMatch(/PRETEND-(KEY|TOKEN)/);
   });
 });

@@ -76,12 +76,18 @@ importers:
 
   packages/proxy:
     dependencies:
+      ajv:
+        specifier: 8.20.0
+        version: 8.20.0
       commander:
         specifier: 15.1.0
         version: 15.1.0
       cross-spawn:
         specifier: 7.0.6
         version: 7.0.6
+      minimatch:
+        specifier: 11.0.19
+        version: 11.0.19
       yaml:
         specifier: 2.9.1
         version: 2.9.1

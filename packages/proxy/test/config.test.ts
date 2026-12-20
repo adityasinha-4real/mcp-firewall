@@ -57,8 +57,9 @@ describe('config loader: valid files', () => {
     expect(config.version).toBe(1);
     expect(Object.keys(config.servers)).toEqual(['filesystem', 'fetch', 'github']);
     expect(config.detector.thresholds).toEqual({ annotate: 0.5, redact: 0.75, block: 0.92 });
-    expect(config.servers.filesystem?.tools.read_file?.args?.path?.deny_globs).toContain(
-      '**/.ssh/**',
+    expect(config.servers.filesystem?.arg_rules?.path?.deny_globs).toContain('~/.ssh/**');
+    expect(config.servers.filesystem?.arg_rules?.paths).toEqual(
+      config.servers.filesystem?.arg_rules?.path,
     );
     expect(config.servers.filesystem?.tools.write_file).toMatchObject({
       action: 'require_approval',
@@ -129,8 +130,8 @@ describe('config loader: bad thresholds', () => {
 
 describe('config loader: unknown actions', () => {
   it('rejects an unknown tool action', () => {
-    const issues = issuesOf(withChange('servers.filesystem.tools.read_file.action', 'permit'));
-    expect(issues.map((i) => i.path)).toEqual(['servers.filesystem.tools.read_file.action']);
+    const issues = issuesOf(withChange('servers.filesystem.tools.write_file.action', 'permit'));
+    expect(issues.map((i) => i.path)).toEqual(['servers.filesystem.tools.write_file.action']);
   });
 
   it('rejects a tool policy without an action', () => {
@@ -165,12 +166,12 @@ describe('config loader: other invalid files', () => {
   it('rejects typos in rule keys instead of silently ignoring them', () => {
     const issues = issuesOf(
       withChanges([
-        ['servers.filesystem.tools.read_file.args.path.deny_glob', ['**/.ssh/**']],
-        ['servers.filesystem.tools.read_file.args.path.deny_globs', DELETE],
+        ['servers.fetch.tools.fetch.args.url.deny_host', ['localhost']],
+        ['servers.fetch.tools.fetch.args.url.deny_hosts', DELETE],
       ]),
     );
-    expect(issues[0]?.path).toBe('servers.filesystem.tools.read_file.args.path');
-    expect(issues[0]?.message).toMatch(/deny_glob/);
+    expect(issues[0]?.path).toBe('servers.fetch.tools.fetch.args.url');
+    expect(issues[0]?.message).toMatch(/deny_host/);
   });
 
   it('rejects an invalid regex', () => {
@@ -178,6 +179,23 @@ describe('config loader: other invalid files', () => {
       withChange('servers.fetch.tools.fetch.args.url.deny_regex', ['(unclosed']),
     );
     expect(issues.map((i) => i.path)).toEqual(['servers.fetch.tools.fetch.args.url.deny_regex.0']);
+  });
+
+  it('accepts a JSON Schema in a tool policy and rejects an invalid one', () => {
+    const ok = parseConfig(
+      withChange('servers.github.tools.push_files.schema', {
+        type: 'object',
+        properties: { branch: { enum: ['dev'] } },
+      }),
+    );
+    expect(ok.servers.github?.tools.push_files?.schema).toMatchObject({ type: 'object' });
+    const issues = issuesOf(withChange('servers.github.tools.push_files.schema', { type: 'nope' }));
+    expect(issues.map((i) => i.path)).toEqual(['servers.github.tools.push_files.schema']);
+  });
+
+  it('rejects an unknown key in arg_rules', () => {
+    const issues = issuesOf(withChange('servers.filesystem.arg_rules.path', { deny_glob: ['x'] }));
+    expect(issues[0]?.path).toBe('servers.filesystem.arg_rules.path');
   });
 
   it('rejects an empty rate limit', () => {

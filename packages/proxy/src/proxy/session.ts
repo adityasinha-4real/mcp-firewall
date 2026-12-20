@@ -86,6 +86,8 @@ export class ProxySession {
   private readonly maxLineChars: number;
   private clientDone?: Promise<void>;
   private serverDone?: Promise<void>;
+  /** inputSchema of each tool, from the `tools/list` results seen so far. */
+  private readonly toolSchemas = new Map<string, unknown>();
   /** tools/call requests waiting for a human, by request id. */
   private readonly awaitingApproval = new Map<string, AbortController>();
 
@@ -175,7 +177,13 @@ export class ProxySession {
     if (typeof tool !== 'string') {
       return { action: 'deny', rule: 'protocol', reason: 'tools/call without a tool name' };
     }
-    return policy({ server: this.opts.server ?? 'upstream', tool, args });
+    const inputSchema = this.toolSchemas.get(tool);
+    return policy({
+      server: this.opts.server ?? 'upstream',
+      tool,
+      args,
+      ...(inputSchema === undefined ? {} : { inputSchema }),
+    });
   }
 
   /** Apply the policy to a line containing at least one tools/call. */
@@ -397,6 +405,7 @@ export class ProxySession {
     decisions?: readonly (Decision | undefined)[],
   ): void {
     const related = this.track(from, messages);
+    if (from === 'server') this.learnTools(messages, related);
     this.opts.onEvent?.({
       from,
       raw,
@@ -405,6 +414,25 @@ export class ProxySession {
       action: 'forwarded',
       ...(decisions === undefined ? {} : { decisions }),
       at: this.now(),
+    });
+  }
+
+  /** Remember each tool's inputSchema from `tools/list` results (pages merge). */
+  private learnTools(
+    messages: readonly Message[],
+    related: readonly (PendingRequest | undefined)[],
+  ): void {
+    messages.forEach((m, i) => {
+      if (m.kind !== 'result' || related[i]?.method !== 'tools/list') return;
+      const tools = m.message.result.tools;
+      if (!Array.isArray(tools)) return;
+      for (const t of tools as unknown[]) {
+        if (typeof t !== 'object' || t === null) continue;
+        const { name, inputSchema } = t as { name?: unknown; inputSchema?: unknown };
+        if (typeof name === 'string' && typeof inputSchema === 'object' && inputSchema !== null) {
+          this.toolSchemas.set(name, inputSchema);
+        }
+      }
     });
   }
 

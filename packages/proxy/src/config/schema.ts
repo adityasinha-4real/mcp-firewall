@@ -1,3 +1,4 @@
+import { Ajv2020 } from 'ajv/dist/2020.js';
 import { z } from 'zod';
 
 /**
@@ -86,9 +87,25 @@ export const InboundConfigSchema = z.strictObject({
   min_action: InboundActionSchema.default('allow'),
 });
 
+const ajv = new Ajv2020({ strict: false });
+
+/** A JSON Schema the arguments must satisfy (on top of the tool's own inputSchema). */
+const JsonSchemaSchema = z.record(z.string(), z.unknown()).refine(
+  (schema) => {
+    try {
+      ajv.compile(schema);
+      return true;
+    } catch {
+      return false;
+    }
+  },
+  { error: 'must be a valid JSON Schema' },
+);
+
 export const ToolPolicySchema = z.strictObject({
   action: ToolActionSchema,
   args: z.record(z.string().min(1), ArgRuleSchema).optional(),
+  schema: JsonSchemaSchema.optional(),
   rate_limit: RateLimitSchema.optional(),
   inbound: InboundConfigSchema.optional(),
 });
@@ -105,6 +122,8 @@ export const ServerConfigSchema = z.strictObject({
   command: z.string().min(1),
   args: z.array(z.string()).default([]),
   env: z.record(z.string(), z.string()).optional(),
+  /** Argument rules for every tool of this server, by argument name (e.g. any `path`). */
+  arg_rules: z.record(z.string().min(1), ArgRuleSchema).optional(),
   tools: z.record(z.string().min(1), ToolPolicySchema).default({}),
 });
 
