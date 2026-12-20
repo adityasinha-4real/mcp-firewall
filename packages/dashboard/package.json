@@ -1,0 +1,26 @@
+{
+  "name": "@mcp-firewall/dashboard",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Read-only audit viewer for mcp-firewall.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "next dev --port 3000",
+    "build": "next build",
+    "start": "next start --port 3000",
+    "test": "vitest run",
+    "typecheck": "next typegen && tsc --noEmit"
+  },
+  "dependencies": {
+    "next": "16.5.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "vite": "8.4.4",
+    "vitest": "5.1.2"
+  }
+}
