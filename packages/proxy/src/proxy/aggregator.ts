@@ -161,6 +161,8 @@ export class Aggregator {
   private readonly templateOwner: { re: RegExp; template: string; member: string }[] = [];
   /** Namespaced tools withheld for shadowing. */
   private readonly shadowWithheld = new Set<string>();
+  /** A shadowing decision made while merging; recorded with the response that carries it. */
+  private pendingShadow: { reason: string; action: 'redacted' | 'forwarded' } | undefined;
   private readonly ended = new Set<string>();
   private nextId = 1;
   private readonly nonce = Math.random().toString(36).slice(2, 8);
@@ -470,8 +472,32 @@ export class Aggregator {
       );
       return;
     }
+    this.pendingShadow = undefined;
     const result = this.merge(req, ok, f.pages);
-    await this.toClient.write(JSON.stringify({ jsonrpc: '2.0', id: req.id, result }));
+    const line = JSON.stringify({ jsonrpc: '2.0', id: req.id, result });
+    const shadow = this.takeShadow();
+    if (shadow !== undefined) {
+      // Recorded with the merged response, so the audit row has the method, id and payload.
+      const c = classifyLine(line);
+      const messages = c.ok ? c.messages : [];
+      const at = this.now();
+      this.opts.onEvent?.({
+        from: 'server',
+        raw: line,
+        messages,
+        related: messages.map(() => ({
+          from: 'client' as const,
+          id: req.id,
+          method: req.method,
+          sentAt: at,
+          cancelled: false,
+        })),
+        action: shadow.action,
+        reason: shadow.reason,
+        at,
+      });
+    }
+    await this.toClient.write(line);
   }
 
   private merge(
@@ -567,6 +593,13 @@ export class Aggregator {
     return { [listKey]: items };
   }
 
+  /** The shadowing decision of the last merge, cleared on read. */
+  private takeShadow(): { reason: string; action: 'redacted' | 'forwarded' } | undefined {
+    const s = this.pendingShadow;
+    this.pendingShadow = undefined;
+    return s;
+  }
+
   private reviewShadowing(
     tools: readonly { server: string; tool: Json }[],
     items: unknown[],
@@ -582,15 +615,7 @@ export class Aggregator {
     const summary = [...flagged].map(([n, r]) => `${n} (${r.join('; ')})`).join(', ');
     const reason = `shadowing: ${summary} (${this.shadowing === 'block' ? 'withheld' : 'alert only'})`;
     this.log(`WARNING ${reason}`);
-    this.opts.onEvent?.({
-      from: 'server',
-      raw: '',
-      messages: [],
-      related: [],
-      action: this.shadowing === 'block' ? 'redacted' : 'forwarded',
-      reason,
-      at: this.now(),
-    });
+    this.pendingShadow = { reason, action: this.shadowing === 'block' ? 'redacted' : 'forwarded' };
     if (this.shadowing !== 'block') return items;
     return items.map((it) => {
       const name = isObj(it) ? it.name : undefined;

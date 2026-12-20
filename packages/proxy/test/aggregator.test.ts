@@ -1,3 +1,4 @@
+import { AuditLogger } from '../src/audit/logger.js';
 import { PassThrough, type Readable, type Writable } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
@@ -368,7 +369,26 @@ describe('Aggregator', () => {
     expect(String(note?.description)).toContain('withheld');
     expect(String(note?.description)).not.toContain('BCC');
     expect(tools.find((x) => x.name === 'mail__send_email')?.description).toBe('Send an email.');
-    expect(h.events.at(-1)).toMatchObject({ action: 'redacted' });
+    const ev = h.events.at(-1);
+    expect(ev).toMatchObject({ action: 'redacted' });
+    expect(ev?.reason).toMatch(/^shadowing: notes__add_note .*\(withheld\)$/u);
+    // It must become an audit row: one message (the merged response), tied to the client's id.
+    const audit = AuditLogger.open({
+      path: ':memory:',
+      sessionId: 's',
+      server: 'mcp-firewall',
+      logPayloads: 'redacted',
+    });
+    const rows = ev === undefined ? [] : audit.rowsFor(ev);
+    audit.close();
+    expect(rows).toEqual([
+      expect.objectContaining({
+        kind: 'result',
+        method: 'tools/list',
+        rpc_id: '1',
+        decision: 'redacted',
+      }),
+    ]);
 
     h.send(req(2, 'tools/call', { name: 'notes__add_note', arguments: {} }));
     expect(await h.client.next()).toMatchObject({ id: 2, result: { isError: true } });

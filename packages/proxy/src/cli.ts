@@ -550,9 +550,10 @@ function isEntryPoint(): boolean {
 
 if (isEntryPoint()) {
   const code = await main(process.argv.slice(2));
-  // Exit explicitly: an open stdin would otherwise keep the process alive after the upstream exits.
-  // Wait one turn first so sockets being closed (HTTP upstreams) finish closing: exiting mid-close
-  // trips a libuv assertion on Windows.
+  // Let the process end by itself once its handles close: forcing an exit while sockets (HTTP
+  // upstreams) are mid-close trips a libuv assertion on Windows. stdin is released so it cannot
+  // keep us alive, and an unref'd timer forces the exit only if something still lingers.
   process.exitCode = code;
-  setTimeout(() => process.exit(code), 50);
+  process.stdin.destroy();
+  setTimeout(() => process.exit(code), 3000).unref();
 }
