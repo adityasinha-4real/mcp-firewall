@@ -2,6 +2,11 @@
 
 Newest first. One entry per working session or loop iteration: what changed, what's verified, what's next.
 
+## 2026-12-21: roadmap change, a detector fix before the test run
+- I added an M5 task before "Final `test` split run": fix tier 3's false positives on benign tool descriptions.
+- Why: the test split can be spent only once. The E2E harness showed tier 3 withholding 17 benign tool definitions, so any later detector fix would taint test numbers already seen.
+- Likely cause, from the dev counts: `tool_description` samples are 67% injections (174 vs 85 benign), so the head can learn that the shape of a tool description is itself suspicious. Neither the training report nor the bench breaks results down by `kind` yet.
+
 ## 2026-12-21: M5 task 2, end-to-end harness
 - `pnpm -F bench e2e` (`bench/runner/src/e2e/`) runs scripted malicious MCP servers covering A1–A10 (13 attacks, 5 benign controls), through no firewall, a detect-only firewall and a least-privilege firewall. The agent is a deterministic worst case, with a cautious variant. Results and how to read them: docs/BENCHMARK.md#end-to-end-attack-success-m5.
 - Headline:

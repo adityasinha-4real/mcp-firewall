@@ -38,6 +38,7 @@ Work top to bottom. Each milestone ends with something you can demo.
 ## M5: Dashboard + end-to-end eval (week 7)
 - [x] Next.js dashboard: event timeline, detection detail with highlighted spans, pin-change alerts, policy-decision filters
 - [x] E2E harness: scripted malicious MCP server plus an agent loop, measuring attack success rate with and without the firewall
+- [ ] Fix tier-3 false positives on benign tool descriptions found by the E2E harness (17 withheld): report metrics by `kind`, rebalance or extend the dev training data, measure with `pnpm bench` on dev. This must land before the one-shot test run.
 - [ ] Final `test` split run
 
 ## M6: Ship (week 8)
