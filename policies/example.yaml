@@ -4,8 +4,12 @@ version: 1
 detector:
   url: http://127.0.0.1:8787
   max_tier: 3
+  min_tier: 1                       # a result that stopped below this tier counts as a failure
   deadline_ms: 120
+  # timeout_ms: 370                 # HTTP timeout; default deadline_ms + 250
   on_detector_failure: block        # block | annotate | allow
+  cache_size: 2048                  # verdicts cached by content hash (0 = off)
+  max_scan_chars: 1000000           # longer content is not scanned: on_detector_failure applies
   thresholds:                       # score -> action for inbound content
     annotate: 0.5
     redact: 0.75

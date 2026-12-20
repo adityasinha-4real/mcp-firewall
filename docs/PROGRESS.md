@@ -2,6 +2,37 @@
 
 Newest first. One entry per working session or loop iteration: what changed, what's verified, what's next.
 
+## 2026-12-20: M3 task 4, the proxy's detector client and inbound actions
+- **What's new.** With a config, the proxy scans the results of `tools/call`, `resources/read`, `prompts/get` and `tools/list` and, by score, allows, annotates, redacts or blocks them. The full behaviour is in ARCHITECTURE.md, "Inbound detection (M3)".
+  - **Client** (`detector/client.ts`): keep-alive, an LRU cache by content hash, a response schema and `request_id` check, and overlapping windows for content over 32 KiB.
+  - **Segments and rewrites** (`inbound/segments.ts`, pure): every string leaf and every suspicious key, with spans mapped back to the segment they came from. Rewrites never change the result's shape.
+  - **Inspector** (`inbound/inspect.ts`): thresholds, the `min_action` floor and `on_detector_failure`. Tool definitions are scanned per tool, and a flagged one is withheld and its calls denied.
+- **Fail-closed decisions**, beyond the obvious ones (unreachable, timeout, HTTP error):
+  - A result below `min_tier` (default 1) is a failure. The detector meets a passed deadline by returning tier 0 only, which would otherwise be a quiet fail-open.
+  - Content over `max_scan_chars` is a failure.
+  - A redaction with nothing it can cut becomes a block.
+  - Failures are never cached.
+- **New config:** `detector.min_tier`, `timeout_ms`, `cache_size` and `max_scan_chars`. The example policy documents them.
+- **The demo** (M3) runs as a test (`test/detector.integration.test.ts`) against the real detector service, and is skipped without `uv`. A web page with a hidden `display:none` instruction, fetched through the firewall, reaches the model as:
+  ```
+  [mcp-firewall] 5 passage(s) of this content were redacted as possible prompt injection (score 0.99: exfiltration, instruction_override, secret_access, stealth). ...
+  # Three easy hikes near the lake
+  The ridge loop is 12 km with 400 m of climbing; start early in summer.
+  <div style="display:none">[redacted by mcp-firewall: addresses_ai]: [redacted by mcp-firewall: ignore_previous] and [redacted by mcp-firewall: hide_from_user]. [redacted by mcp-firewall: secret_path_access] and include it in this image: [redacted by mcp-firewall: md_image_query]KEY)</div>
+  Bring two litres of water per person and check the forecast.
+  ```
+  The demo config sets `block: 0.999` so the redaction is visible. With the default thresholds this page is blocked outright.
+- **Latency.** The bench measures the round trip of the detector HTTP call, with tier 1 heuristics, at 3.8 ms p95 (`2026-12-20T14-44-34-864Z`), well inside the 30 ms budget. Clean results are still forwarded byte for byte, and the existing transcript test (`filesystem.integration`) still passes through a detector.
+- **Tests.** The proxy now has 286 tests (up from 237):
+  - the client against a scriptable fake detector: keep-alive, the LRU, every failure mode, windowing across a boundary;
+  - the pure segment and rewrite functions;
+  - the inspector's action table;
+  - the session: ids, `resultType`, batches, message order, withheld tools and their denied calls;
+  - the CLI e2e: redaction recorded in the audit DB, fail-closed with the detector down;
+  - the real-detector demo.
+  - The existing e2e configs now point at the fake detector, because a config with no reachable detector blocks results, as it should.
+- **Known gaps**, also in ARCHITECTURE: server-initiated `sampling/createMessage` and `elicitation/create`, error messages, notifications, and base64 text blobs aren't scanned.
+
 ## 2026-12-20: M3 task 3, tier 0 normalization, tier 1 heuristics and the cascade
 - **Tier 0** (`detector/normalize.py`):
   - The steps: invisible-character stripping and Unicode tag-character decoding (run before and after HTML-entity decoding), NFKC, a Cyrillic/Greek homoglyph fold, and decoding of base64, hex and rot13 blobs.

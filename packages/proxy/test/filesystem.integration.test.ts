@@ -24,7 +24,8 @@ import { StdioClientTransport as StdioV2 } from '@modelcontextprotocol/client/st
 import { Client as ClientV1 } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport as StdioV1 } from '@modelcontextprotocol/sdk/client/stdio.js';
 import Database from 'better-sqlite3';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { startFakeDetector, type FakeDetector } from './fake-detector.js';
 import { LineReader } from './helpers.js';
 
 const PKG = fileURLToPath(new URL('..', import.meta.url));
@@ -57,6 +58,15 @@ let root: string;
 let configPath: string;
 let auditPath: string;
 
+// Configs turn on inbound detection; this stands in for the detector service (benign verdicts).
+let detector: FakeDetector;
+beforeAll(async () => {
+  detector = await startFakeDetector();
+});
+afterAll(async () => {
+  await detector.close();
+});
+
 beforeAll(() => {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'mcpfw-fs-')));
   root = join(base, 'allowed');
@@ -70,6 +80,7 @@ beforeAll(() => {
     configPath,
     [
       'version: 1',
+      `detector:\n  url: ${detector.url}`,
       'servers:',
       '  filesystem:',
       `    command: ${quote(process.execPath)}`,
@@ -285,6 +296,7 @@ describe('policy enforcement against server-filesystem', { timeout: 120_000 }, (
       config,
       [
         'version: 1',
+        `detector:\n  url: ${detector.url}`,
         'servers:',
         '  filesystem:',
         `    command: ${quote(process.execPath)}`,
@@ -383,6 +395,7 @@ describe('argument rules against server-filesystem', { timeout: 120_000 }, () =>
       config,
       [
         'version: 1',
+        `detector:\n  url: ${detector.url}`,
         'servers:',
         '  filesystem:',
         `    command: ${quote(process.execPath)}`,

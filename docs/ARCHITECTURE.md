@@ -93,6 +93,47 @@
 
 Possible actions on inbound content: `allow`, `annotate` (prefix content with a warning block the model sees), `redact` (replace flagged spans), `block` (return `isError: true` with a reason). Which action applies depends on score thresholds set in the policy.
 
+### Inbound detection (M3)
+- **What gets scanned.** The results of `tools/call`, `resources/read`, `prompts/get` and `tools/list`.
+  - Every string leaf of the result counts (`inbound/segments.ts`), not just known fields, so a field added by a later protocol revision is still scanned. Skipped: `type`, `mimeType`, base64 `data`/`blob`, `_meta` and `resultType`.
+  - Object keys longer than 24 characters, or with anything but identifier characters, are scanned as well, because a JSON Schema property name reaches the model.
+  - A line's segments are joined with `"\n"` into one scan, so an injection split across content blocks is still seen. `tools/list` is scanned one tool at a time, so a single poisoned tool can be withheld on its own.
+- **The action** is the strongest of three:
+  - the score against `thresholds`;
+  - the tool's `inbound.min_action` (exact name, then `"*"`);
+  - `on_detector_failure`, when there's no verdict.
+  - `inbound.scan: false` skips the scan; the floor still applies.
+- **What each action sends** (`inbound/inspect.ts`):
+  - **annotate:** a warning text block goes first in a tool result. For a resource or prompt, the warning is prefixed to its first text.
+  - **redact:** each flagged span (overlapping spans are merged) becomes `[redacted by mcp-firewall: <rules>]`, and a notice says how many passages were cut.
+    - A redaction with nothing it can cut in place becomes a block: either there are no spans (only tier 0 signals saw it), or a span falls in an object key.
+  - **block:** the result is replaced by one of the same shape that carries only the notice:
+    - a tool result gets `isError: true`;
+    - a resource gets one `text/plain` item with the same `uri`;
+    - a prompt gets one user message.
+  - **In every case:** `resultType` is kept, so is the id, and in a batch only the affected element changes.
+  - **Tool definitions:** an annotated definition gets the warning prefixed to its description. A redacted or blocked one is withheld whole, as with pinning: a stub replaces it and calls to it are denied (rule `detector`) until a later listing scans clean.
+- **Failing closed.** These all count as detector failures, and get `on_detector_failure` (default `block`):
+  - an unreachable detector;
+  - a timeout (`timeout_ms`, default `deadline_ms + 250`);
+  - an HTTP error, a response that isn't valid JSON or fails the schema, a mismatched `request_id`, or a span outside the content;
+  - content over `max_scan_chars`;
+  - a result that stopped below `min_tier`. The detector answers a passed deadline with what it has, and tier 0 alone only normalizes, so accepting that would let a slow scan pass content.
+
+  `annotate` sends the content with a "not scanned" warning. `allow` is the only way to pass unscanned content, it has to be set explicitly, and it is logged.
+- **The client** (`detector/client.ts`):
+  - keep-alive connections (pool of 8);
+  - an LRU cache of verdicts keyed by sha256 over kind, server, tool, `max_tier` and the joined text. Failures and below-`min_tier` results are never cached.
+  - Content longer than 32 KiB is scanned in windows that overlap by 1 KiB, with the windows in parallel. The score is the windows' max and spans are mapped back.
+  - At startup the CLI calls `/healthz` and warns if the detector is down, instead of waiting for the first blocked result.
+- **Ordering.** The server-to-client pump awaits each scan before it writes, so messages keep their order: progress notifications still arrive before their result. A scan holds that direction up for at most the timeout; client-to-server traffic is not held up.
+- **Audit.** The event action is `annotated`, `redacted` (also used for withheld definitions) or `blocked`. The reason holds the score, the categories and the action. `raw` stays what the server sent, redacted for secrets like every payload.
+- **Known gaps** (tracked for M4):
+  - Server-initiated requests aren't scanned: `sampling/createMessage` carries text to the model, and `elicitation/create` shows text to the user.
+  - The `message` of an error response isn't scanned.
+  - Notifications aren't scanned.
+  - Base64 `blob` resources aren't decoded, even when their MIME type is text.
+
 ## Detector API
 `POST /v1/scan`
 ```json

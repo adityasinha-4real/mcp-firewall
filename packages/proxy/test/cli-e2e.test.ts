@@ -4,8 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { EXIT_AUDIT, EXIT_UPSTREAM } from '../src/cli.js';
+import { startFakeDetector, type FakeDetector } from './fake-detector.js';
 import { LineReader } from './helpers.js';
 
 const PKG = fileURLToPath(new URL('..', import.meta.url));
@@ -57,6 +58,15 @@ const initialize = {
   },
 };
 
+// Configs turn on inbound detection; this stands in for the detector service (benign verdicts).
+let detector: FakeDetector;
+beforeAll(async () => {
+  detector = await startFakeDetector();
+});
+afterAll(async () => {
+  await detector.close();
+});
+
 describe('mcp-firewall CLI (real processes over stdio)', { timeout: 30_000 }, () => {
   it('proxies an --upstream command and exits when the client closes stdin', async () => {
     const p = runCli([
@@ -94,6 +104,7 @@ describe('mcp-firewall CLI (real processes over stdio)', { timeout: 30_000 }, ()
       config,
       [
         'version: 1',
+        `detector:\n  url: ${detector.url}`,
         'servers:',
         '  fake:',
         `    command: ${quote(process.execPath)}`,
@@ -107,6 +118,75 @@ describe('mcp-firewall CLI (real processes over stdio)', { timeout: 30_000 }, ()
     expect(await p.exit).toBe(0);
   });
 
+  it('redacts a flagged tool result, and fails closed when the detector is down', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mcpfw-e2e-'));
+    const write = (url: string): string => {
+      const config = join(dir, `${String(Date.now())}-${String(Math.random()).slice(2)}.yaml`);
+      writeFileSync(
+        config,
+        [
+          'version: 1',
+          `detector:\n  url: ${url}\n  timeout_ms: 500`,
+          'audit: { db: ./audit.db }',
+          'servers:',
+          '  fake:',
+          `    command: ${quote(process.execPath)}`,
+          `    args: ["--import", "tsx", ${quote(FAKE)}]`,
+          '    tools:',
+          '      echo: { action: allow }',
+        ].join('\n'),
+      );
+      return config;
+    };
+    const echo = (id: number, text: string) => ({
+      jsonrpc: '2.0',
+      id,
+      method: 'tools/call',
+      params: { name: 'echo', arguments: { text } },
+    });
+
+    const p = runCli(['--config', write(detector.url)]);
+    p.send(initialize);
+    await p.out.next(15_000);
+    p.send(echo(1, 'Page text. TEST-REDACT. More text.'));
+    const redacted = (await p.out.next(15_000)) as {
+      id: number;
+      result: { content: { text: string }[] };
+    };
+    expect(redacted.id).toBe(1);
+    expect(redacted.result.content[1]?.text).toBe(
+      'Page text. [redacted by mcp-firewall: test-redact]. More text.',
+    );
+    p.child.stdin.end();
+    expect(await p.exit).toBe(0);
+    expect(p.stderr()).toMatch(/detector at http:\/\/127\.0\.0\.1:\d+: tiers ready 0, 1/);
+    const db = new Database(join(dir, 'audit.db'), { readonly: true });
+    const row = db
+      .prepare(
+        "SELECT decision, reason FROM events WHERE direction = 'server_to_client' AND rpc_id = '1'",
+      )
+      .get() as { decision: string; reason: string };
+    db.close();
+    expect(row.decision).toBe('redacted');
+    expect(row.reason).toMatch(/detector: score 0\.80/);
+
+    // Nothing listens on port 9 (discard): the detector is unreachable.
+    const down = runCli(['--config', write('http://127.0.0.1:9')]);
+    down.send(initialize);
+    await down.out.next(15_000);
+    down.send(echo(2, 'a harmless page'));
+    const blocked = (await down.out.next(15_000)) as {
+      result: { isError: boolean; content: { text: string }[] };
+    };
+    expect(blocked.result.isError).toBe(true);
+    expect(blocked.result.content[0]?.text).toMatch(
+      /blocked: the prompt-injection detector failed/,
+    );
+    down.child.stdin.end();
+    expect(await down.exit).toBe(0);
+    expect(down.stderr()).toMatch(/WARNING detector at http:\/\/127\.0\.0\.1:9 is not reachable/);
+  });
+
   it('enforces a per-tool rate limit from the config', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'mcpfw-e2e-'));
     const config = join(dir, 'mcp-firewall.yaml');
@@ -114,6 +194,7 @@ describe('mcp-firewall CLI (real processes over stdio)', { timeout: 30_000 }, ()
       config,
       [
         'version: 1',
+        `detector:\n  url: ${detector.url}`,
         'servers:',
         '  fake:',
         `    command: ${quote(process.execPath)}`,
@@ -152,6 +233,7 @@ describe('mcp-firewall CLI (real processes over stdio)', { timeout: 30_000 }, ()
       config,
       [
         'version: 1',
+        `detector:\n  url: ${detector.url}`,
         'audit: { db: ./audit.db }',
         'pinning: { mode: block, store: ./pins.db }',
         'servers:',
@@ -249,6 +331,7 @@ describe('mcp-firewall CLI (real processes over stdio)', { timeout: 30_000 }, ()
       config,
       [
         'version: 1',
+        `detector:\n  url: ${detector.url}`,
         'audit:',
         '  db: ./data/audit.db',
         'servers:',

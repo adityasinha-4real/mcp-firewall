@@ -42,13 +42,26 @@ export const ThresholdsSchema = z
     error: 'thresholds must be strictly increasing: annotate < redact < block',
   });
 
-export const DetectorConfigSchema = z.strictObject({
-  url: z.url({ protocol: /^https?$/ }).default('http://127.0.0.1:8787'),
-  max_tier: z.int().min(0).max(3).default(3),
-  deadline_ms: z.int().positive().max(10_000).default(120),
-  on_detector_failure: DetectorFailureActionSchema.default('block'),
-  thresholds: ThresholdsSchema.default({ annotate: 0.5, redact: 0.75, block: 0.92 }),
-});
+export const DetectorConfigSchema = z
+  .strictObject({
+    url: z.url({ protocol: /^https?$/ }).default('http://127.0.0.1:8787'),
+    max_tier: z.int().min(0).max(3).default(3),
+    /**
+     * A result that stopped below this tier (the deadline passed first) counts as a detector
+     * failure. Tier 0 alone only normalizes, so accepting it would let a slow scan pass content.
+     */
+    min_tier: z.int().min(0).max(3).default(1),
+    deadline_ms: z.int().positive().max(10_000).default(120),
+    /** HTTP timeout per request. Default: deadline_ms + 250. */
+    timeout_ms: z.int().positive().max(60_000).optional(),
+    on_detector_failure: DetectorFailureActionSchema.default('block'),
+    thresholds: ThresholdsSchema.default({ annotate: 0.5, redact: 0.75, block: 0.92 }),
+    /** Verdicts kept in memory, keyed by a hash of the content. 0 turns the cache off. */
+    cache_size: z.int().min(0).max(1_000_000).default(2048),
+    /** Content longer than this is not scanned and counts as a detector failure. */
+    max_scan_chars: z.int().positive().default(1_000_000),
+  })
+  .refine((d) => d.min_tier <= d.max_tier, { error: 'min_tier must not exceed max_tier' });
 
 export const AuditConfigSchema = z.strictObject({
   db: z.string().min(1).default('./data/audit.db'),
@@ -147,3 +160,5 @@ export type ToolPolicy = z.infer<typeof ToolPolicySchema>;
 export type ArgRule = z.infer<typeof ArgRuleSchema>;
 export type ToolAction = z.infer<typeof ToolActionSchema>;
 export type InboundAction = z.infer<typeof InboundActionSchema>;
+export type DetectorConfig = z.infer<typeof DetectorConfigSchema>;
+export type InboundConfig = z.infer<typeof InboundConfigSchema>;

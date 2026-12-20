@@ -76,13 +76,25 @@ describe('config loader: valid files', () => {
     expect(config.detector).toEqual({
       url: 'http://127.0.0.1:8787',
       max_tier: 3,
+      min_tier: 1,
       deadline_ms: 120,
       on_detector_failure: 'block',
       thresholds: { annotate: 0.5, redact: 0.75, block: 0.92 },
+      cache_size: 2048,
+      max_scan_chars: 1_000_000,
     });
     expect(config.audit).toEqual({ db: './data/audit.db', log_payloads: 'redacted' });
     expect(config.pinning.mode).toBe('alert');
     expect(config.servers.fs).toEqual({ command: 'npx', args: [], tools: {} });
+  });
+
+  it('rejects a min_tier above max_tier', () => {
+    expect(() =>
+      parseConfig(
+        'version: 1\ndetector:\n  max_tier: 1\n  min_tier: 2\nservers:\n  fs: { command: npx }\n',
+        'tiers.yaml',
+      ),
+    ).toThrow(/min_tier must not exceed max_tier/);
   });
 
   it('defaults on_detector_failure to block when only part of the detector section is set', () => {

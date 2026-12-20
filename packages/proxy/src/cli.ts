@@ -7,6 +7,8 @@ import { Command, CommanderError } from 'commander';
 import { AuditLogger } from './audit/logger.js';
 import { ConfigError, loadConfigFile } from './config/load.js';
 import type { FirewallConfig } from './config/schema.js';
+import { DetectorClient } from './detector/client.js';
+import { Inspector } from './inbound/inspect.js';
 import { decide, type ServerPolicy } from './policy/engine.js';
 import { systemEnv } from './policy/env.js';
 import { RateLimiter } from './policy/ratelimit.js';
@@ -116,6 +118,42 @@ function openPins(opts: ProxyOptions, r: Resolved): PinChecker | undefined | num
   }
 }
 
+/** Inbound detection, on whenever there is a config. Fail-closed handling lives in Inspector. */
+function openInspector(r: Resolved): { inspector: Inspector; client: DetectorClient } | undefined {
+  const config = r.config;
+  if (config === undefined) return undefined;
+  const d = config.detector;
+  const client = new DetectorClient({
+    url: d.url,
+    maxTier: d.max_tier,
+    minTier: d.min_tier,
+    deadlineMs: d.deadline_ms,
+    ...(d.timeout_ms === undefined ? {} : { timeoutMs: d.timeout_ms }),
+    cacheSize: d.cache_size,
+    maxScanChars: d.max_scan_chars,
+  });
+  const tools = config.servers[r.serverName]?.tools ?? {};
+  const inspector = new Inspector({
+    scan: client.scan,
+    server: r.serverName,
+    detector: d,
+    inboundFor: (tool) => (tool === undefined ? undefined : (tools[tool] ?? tools['*'])?.inbound),
+    log,
+  });
+  // Say early if the detector is down, rather than on the first blocked result.
+  void client.health().then(
+    (h) => {
+      log(`detector at ${d.url}: tiers ready ${h.tiersReady.join(', ')}`);
+    },
+    (err: unknown) => {
+      log(
+        `WARNING detector at ${d.url} is not reachable (${err instanceof Error ? err.message : String(err)}); inbound content gets on_detector_failure: ${d.on_detector_failure}`,
+      );
+    },
+  );
+  return { inspector, client };
+}
+
 /** `audit.db` is relative to the config file: MCP clients start us from arbitrary directories. */
 function openAudit(opts: ProxyOptions, r: Resolved): AuditLogger | number {
   const path =
@@ -168,6 +206,8 @@ async function runProxy(opts: ProxyOptions): Promise<number> {
     log('tools marked require_approval will be denied: no approver is configured yet');
   }
 
+  const detection = openInspector(resolved);
+
   const child = spawnUpstream(resolved.spec);
   const spawnFailed = new Promise<number>((resolve) => {
     child.once('error', (err) => {
@@ -182,6 +222,7 @@ async function runProxy(opts: ProxyOptions): Promise<number> {
     log,
     server: resolved.serverName,
     ...(pins === undefined ? {} : { pins }),
+    ...(detection === undefined ? {} : { inspector: detection.inspector }),
     policy: (call) => {
       const decision = decide(call, policy, env);
       return limiter === undefined ? decision : limiter.apply(call, decision);
@@ -206,6 +247,7 @@ async function runProxy(opts: ProxyOptions): Promise<number> {
     Promise.all([serverDone, exited(child)]).then(([, exit]) => exit),
   ]);
   await session.flush();
+  detection?.client.close();
   audit.close();
   if (typeof outcome === 'number') return outcome;
   if (outcome.code !== 0 && outcome.code !== null) log(`upstream exited with code ${outcome.code}`);

@@ -1,6 +1,7 @@
 import type { Readable, Writable } from 'node:stream';
 import { blockedToolResult, blockedToolResultValue, isStatelessRequest } from '../actions/apply.js';
 import type { Decision, ToolCall } from '../policy/engine.js';
+import type { Inspector, Outcome } from '../inbound/inspect.js';
 import type { PinChecker } from '../pinning/pins.js';
 import { Router, type PendingRequest, type Side } from '../protocol/router.js';
 import {
@@ -33,10 +34,11 @@ export interface ProxyEvent {
    * `forwarded`: passed on unchanged. `rejected`: invalid, not forwarded. `blocked`: a policy
    * decision stopped it and the firewall answered. `handled`: consumed by the firewall (a cancel
    * for a call still waiting for approval, which the upstream never saw). `redacted`: forwarded
-   * with content replaced by an explicit notice (a withheld tool definition); `raw` is what
-   * arrived.
+   * with content replaced by an explicit notice (a withheld tool definition, a redacted
+   * injection); `raw` is what arrived. `annotated`: forwarded with a warning added. A server
+   * result is `blocked` when the detector replaced all of it.
    */
-  readonly action: 'forwarded' | 'rejected' | 'blocked' | 'handled' | 'redacted';
+  readonly action: 'forwarded' | 'rejected' | 'blocked' | 'handled' | 'redacted' | 'annotated';
   readonly reason?: string;
   /** The policy decision for a `tools/call` (one per message; undefined for other messages). */
   readonly decisions?: readonly (Decision | undefined)[];
@@ -70,7 +72,12 @@ export interface SessionOptions {
   approvalTimeoutMs?: number;
   /** Tool pinning for `tools/list` results. */
   pins?: PinChecker;
+  /** Prompt-injection detection on results (tools/call, resources/read, prompts/get, tools/list). */
+  inspector?: Inspector;
 }
+
+const INSPECTED = new Set(['tools/call', 'resources/read', 'prompts/get', 'tools/list']);
+const SEVERITY = { forwarded: 0, annotated: 1, redacted: 2, blocked: 3 } as const;
 
 const idKey = (id: RequestId): string => `${typeof id}:${String(id)}`;
 
@@ -93,6 +100,8 @@ export class ProxySession {
   private serverDone?: Promise<void>;
   /** inputSchema of each tool, from the `tools/list` results seen so far. */
   private readonly toolSchemas = new Map<string, unknown>();
+  /** Tools whose definitions the detector withheld from the last listing. */
+  private readonly detectorWithheld = new Set<string>();
   /** tools/call requests waiting for a human, by request id. */
   private readonly awaitingApproval = new Map<string, AbortController>();
 
@@ -163,7 +172,10 @@ export class ProxySession {
       await this.toClient.write(errorResponse(c.id, c.code, message));
       return;
     }
-    const gated = this.opts.policy !== undefined || this.opts.pins !== undefined;
+    const gated =
+      this.opts.policy !== undefined ||
+      this.opts.pins !== undefined ||
+      this.opts.inspector !== undefined;
     if (gated && c.messages.some(isToolCall)) {
       await this.gate(line, c.messages, c.batch);
       return;
@@ -189,6 +201,13 @@ export class ProxySession {
         action: 'deny',
         rule: 'pinning',
         reason: `the definition of tool "${tool}" changed since it was pinned; review it, then run: mcp-firewall pins reset ${this.opts.server ?? 'upstream'} ${tool}`,
+      };
+    }
+    if (this.detectorWithheld.has(tool)) {
+      return {
+        action: 'deny',
+        rule: 'detector',
+        reason: `the definition of tool "${tool}" was flagged as prompt injection and withheld`,
       };
     }
     if (policy === undefined) return { action: 'allow', rule: 'audit-only' };
@@ -375,16 +394,94 @@ export class ProxySession {
     const related = this.track('server', c.messages);
     this.learnTools(c.messages, related);
     const pinned = this.reviewPins(line, c.messages, related, c.batch);
+    const inspected = await this.inspect(pinned.out, c.messages, related, c.batch);
+    let action: keyof typeof SEVERITY = pinned.out === line ? 'forwarded' : 'redacted';
+    if (SEVERITY[inspected.action] > SEVERITY[action]) action = inspected.action;
+    const reasons = [pinned.reason, inspected.reason].filter((r) => r !== undefined);
     this.opts.onEvent?.({
       from: 'server',
       raw: line,
       messages: c.messages,
       related,
-      action: pinned.out === line ? 'forwarded' : 'redacted',
-      ...(pinned.reason === undefined ? {} : { reason: pinned.reason }),
+      action,
+      ...(reasons.length === 0 ? {} : { reason: reasons.join('; ') }),
       at: this.now(),
     });
-    await this.toClient.write(pinned.out);
+    await this.toClient.write(inspected.out);
+  }
+
+  /**
+   * Run the detector on the results in a line. Returns the line to send: unchanged, or with the
+   * affected results replaced (same ids; in a batch, only those elements change).
+   */
+  private async inspect(
+    line: string,
+    messages: readonly Message[],
+    related: readonly (PendingRequest | undefined)[],
+    batch: boolean,
+  ): Promise<{
+    out: string;
+    action: 'forwarded' | 'annotated' | 'redacted' | 'blocked';
+    reason?: string;
+  }> {
+    const inspector = this.opts.inspector;
+    const targets = messages.flatMap((m, i) => {
+      const method = related[i]?.method;
+      return m.kind === 'result' && method !== undefined && INSPECTED.has(method)
+        ? [{ i, method, tool: related[i]?.tool }]
+        : [];
+    });
+    if (inspector === undefined || targets.length === 0) return { out: line, action: 'forwarded' };
+
+    const parsed = JSON.parse(line) as unknown;
+    const elements = (batch ? parsed : [parsed]) as { result: Record<string, unknown> }[];
+    const outcomes = await Promise.all(
+      targets.map(async ({ i, method, tool }): Promise<Outcome | undefined> => {
+        const el = elements[i];
+        if (el === undefined) return undefined;
+        if (method === 'tools/list') {
+          const tools = el.result.tools;
+          if (!Array.isArray(tools)) return undefined;
+          const o = await inspector.inspectTools(
+            tools as unknown[],
+            (name) => this.opts.pins?.isWithheld(name) === true,
+          );
+          for (const name of o.cleared ?? []) this.detectorWithheld.delete(name);
+          for (const name of o.withheld ?? []) this.detectorWithheld.add(name);
+          if (o.result !== undefined) el.result.tools = o.result;
+          return o;
+        }
+        const o = await inspector.inspectResult(
+          method as 'tools/call' | 'resources/read' | 'prompts/get',
+          el.result,
+          tool,
+        );
+        if (o.result !== undefined) el.result = o.result as Record<string, unknown>;
+        return o;
+      }),
+    );
+
+    let action: 'forwarded' | 'annotated' | 'redacted' | 'blocked' = 'forwarded';
+    const reasons: string[] = [];
+    outcomes.forEach((o, k) => {
+      if (o === undefined) return;
+      if (o.reason !== undefined) reasons.push(o.reason);
+      if (o.result === undefined) return;
+      const isList = targets[k]?.method === 'tools/list';
+      const a =
+        o.action === 'annotate'
+          ? 'annotated'
+          : o.action === 'block' && !isList
+            ? 'blocked'
+            : 'redacted';
+      if (SEVERITY[a] > SEVERITY[action]) action = a;
+      this.log(`WARNING ${o.reason ?? 'detector rewrote a result'}`);
+    });
+    return {
+      out: outcomes.some((o) => o?.result !== undefined) ? JSON.stringify(parsed) : line,
+      action,
+      ...(reasons.length === 0 ? {} : { reason: reasons.join('; ') }),
+    };
   }
 
   /**

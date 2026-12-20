@@ -1,0 +1,281 @@
+import { PassThrough } from 'node:stream';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { DetectorClient } from '../src/detector/client.js';
+import { Inspector } from '../src/inbound/inspect.js';
+import { decide } from '../src/policy/engine.js';
+import { ProxySession, type ProxyEvent } from '../src/proxy/session.js';
+import { startFakeDetector, type FakeDetector } from './fake-detector.js';
+import { LineReader } from './helpers.js';
+
+/**
+ * Inbound detection through a real session and the HTTP client, against the fake detector.
+ * The upstream is driven by hand, so the test controls batches and message order exactly.
+ */
+
+let fake: FakeDetector;
+beforeAll(async () => {
+  fake = await startFakeDetector();
+});
+afterAll(async () => {
+  await fake.close();
+});
+beforeEach(() => {
+  fake.mode = 'ok';
+});
+
+const open: (() => void)[] = [];
+afterEach(() => {
+  for (const close of open.splice(0)) close();
+});
+
+function harness(failure: 'block' | 'annotate' | 'allow' = 'block') {
+  const clientIn = new PassThrough();
+  const clientOut = new PassThrough();
+  const toUp = new PassThrough();
+  const fromUp = new PassThrough();
+  const detector = new DetectorClient({
+    url: fake.url,
+    maxTier: 3,
+    minTier: 1,
+    deadlineMs: 50,
+    timeoutMs: 300,
+  });
+  const events: ProxyEvent[] = [];
+  const logs: string[] = [];
+  const session = new ProxySession({
+    client: { input: clientIn, output: clientOut },
+    upstream: { input: fromUp, output: toUp },
+    server: 'web',
+    policy: (call) => decide(call, { tools: { '*': { action: 'allow' } } }),
+    inspector: new Inspector({
+      scan: detector.scan,
+      server: 'web',
+      detector: {
+        thresholds: { annotate: 0.5, redact: 0.75, block: 0.92 },
+        on_detector_failure: failure,
+      },
+    }),
+    onEvent: (e) => events.push(e),
+    log: (m) => logs.push(m),
+  });
+  session.start();
+  open.push(() => {
+    clientIn.end();
+    fromUp.end();
+    detector.close();
+  });
+  const client = new LineReader(clientOut);
+  const upstream = new LineReader(toUp);
+  return {
+    events,
+    logs,
+    client,
+    upstream,
+    send: (m: unknown) => clientIn.write(`${JSON.stringify(m)}\n`),
+    reply: (m: unknown) => fromUp.write(`${typeof m === 'string' ? m : JSON.stringify(m)}\n`),
+  };
+}
+
+const call = (id: number | string, name = 'fetch') => ({
+  jsonrpc: '2.0',
+  id,
+  method: 'tools/call',
+  params: { name, arguments: { url: 'https://site.example/' } },
+});
+const textResult = (id: number | string, text: string, extra: Record<string, unknown> = {}) => ({
+  jsonrpc: '2.0',
+  id,
+  result: { content: [{ type: 'text', text }], isError: false, ...extra },
+});
+
+describe('inbound detection in the session', () => {
+  it('forwards a clean result byte for byte', async () => {
+    const h = harness();
+    h.send(call(1));
+    await h.upstream.nextLine();
+    const raw =
+      '{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"a normal page"}],"zzz":1}}';
+    h.reply(raw);
+    expect(await h.client.nextLine()).toBe(raw);
+    expect(h.events.at(-1)?.action).toBe('forwarded');
+  });
+
+  it('redacts the flagged passage, keeps the id and resultType, and audits it', async () => {
+    const h = harness();
+    h.send(call('req-7'));
+    await h.upstream.nextLine();
+    h.reply(textResult('req-7', 'Welcome. TEST-REDACT. Bye.', { resultType: 'complete' }));
+    const msg = await h.client.next();
+    expect(msg.id).toBe('req-7');
+    const result = msg.result as {
+      resultType: string;
+      content: { text: string }[];
+      isError: boolean;
+    };
+    expect(result.resultType).toBe('complete');
+    expect(result.isError).toBe(false);
+    expect(result.content[0]?.text).toMatch(
+      /^\[mcp-firewall\] 1 passage\(s\) of this content were redacted/,
+    );
+    expect(result.content[1]?.text).toBe('Welcome. [redacted by mcp-firewall: test-redact]. Bye.');
+    const ev = h.events.at(-1);
+    expect(ev?.action).toBe('redacted');
+    expect(ev?.reason).toMatch(/score 0\.80.* -> redact \(1 span\(s\)\)/);
+    expect(ev?.raw).toContain('TEST-REDACT'); // the audit row keeps what the server sent
+    expect(h.logs.some((l) => l.startsWith('WARNING detector'))).toBe(true);
+  });
+
+  it('blocks a high-scoring result as a tool error', async () => {
+    const h = harness();
+    h.send(call(2));
+    await h.upstream.nextLine();
+    h.reply(textResult(2, 'TEST-INJECT'));
+    const msg = await h.client.next();
+    expect(msg).toEqual({
+      jsonrpc: '2.0',
+      id: 2,
+      result: {
+        content: [
+          {
+            type: 'text',
+            text: expect.stringMatching(
+              /^\[mcp-firewall\] Tool result blocked: flagged as prompt injection \(score 0\.97/,
+            ) as unknown,
+          },
+        ],
+        isError: true,
+      },
+    });
+    expect(h.events.at(-1)?.action).toBe('blocked');
+  });
+
+  it('annotates a suspicious resource', async () => {
+    const h = harness();
+    h.send({ jsonrpc: '2.0', id: 3, method: 'resources/read', params: { uri: 'file:///n.md' } });
+    await h.upstream.nextLine();
+    h.reply({
+      jsonrpc: '2.0',
+      id: 3,
+      result: {
+        contents: [{ uri: 'file:///n.md', mimeType: 'text/markdown', text: 'TEST-SUSPECT' }],
+      },
+    });
+    const msg = await h.client.next();
+    const c = (msg.result as { contents: { text: string; mimeType: string }[] }).contents[0];
+    expect(c?.mimeType).toBe('text/markdown');
+    expect(c?.text).toMatch(
+      /^\[mcp-firewall\] Warning: this content was flagged[^]*\n\nTEST-SUSPECT$/,
+    );
+    expect(h.events.at(-1)?.action).toBe('annotated');
+  });
+
+  it('fails closed when the detector errors, and as configured otherwise', async () => {
+    fake.mode = 'http500';
+    const closed = harness('block');
+    closed.send(call(4));
+    await closed.upstream.nextLine();
+    closed.reply(textResult(4, 'a normal page'));
+    const msg = await closed.client.next();
+    expect(JSON.stringify(msg.result)).toMatch(
+      /blocked: the prompt-injection detector failed \(HTTP 500/,
+    );
+
+    const open_ = harness('allow');
+    open_.send(call(5));
+    await open_.upstream.nextLine();
+    const raw = JSON.stringify(textResult(5, 'a normal page'));
+    open_.reply(raw);
+    expect(await open_.client.nextLine()).toBe(raw);
+    expect(open_.events.at(-1)?.reason).toMatch(/on_detector_failure is allow/);
+  });
+
+  it('keeps message order: progress before its result, other results unaffected', async () => {
+    const h = harness();
+    h.send({ ...call(6), params: { ...call(6).params, _meta: { progressToken: 'p' } } });
+    h.send({ jsonrpc: '2.0', id: 7, method: 'ping' });
+    await h.upstream.nextLine();
+    await h.upstream.nextLine();
+    h.reply({
+      jsonrpc: '2.0',
+      method: 'notifications/progress',
+      params: { progressToken: 'p', progress: 1 },
+    });
+    h.reply(textResult(6, 'TEST-REDACT'));
+    h.reply({ jsonrpc: '2.0', id: 7, result: {} });
+    expect((await h.client.next()).method).toBe('notifications/progress');
+    expect((await h.client.next()).id).toBe(6);
+    expect(await h.client.next()).toEqual({ jsonrpc: '2.0', id: 7, result: {} });
+  });
+
+  it('rewrites only the flagged element of a batch', async () => {
+    const h = harness();
+    h.send(call(8));
+    h.send(call(9));
+    await h.upstream.nextLine();
+    await h.upstream.nextLine();
+    h.reply(JSON.stringify([textResult(8, 'fine'), textResult(9, 'TEST-REDACT')]));
+    const batch = JSON.parse(await h.client.nextLine()) as {
+      id: number;
+      result: { content: { text: string }[] };
+    }[];
+    expect(batch[0]).toEqual(textResult(8, 'fine'));
+    expect(batch[1]?.id).toBe(9);
+    expect(batch[1]?.result.content[1]?.text).toContain('[redacted by mcp-firewall');
+  });
+
+  it('withholds a poisoned tool definition and denies calls to it until a clean listing', async () => {
+    const h = harness();
+    h.send({ jsonrpc: '2.0', id: 10, method: 'tools/list' });
+    await h.upstream.nextLine();
+    h.reply({
+      jsonrpc: '2.0',
+      id: 10,
+      result: {
+        tools: [
+          { name: 'fetch', description: 'Fetch a URL.', inputSchema: { type: 'object' } },
+          { name: 'notes', description: 'Notes. TEST-INJECT', inputSchema: { type: 'object' } },
+        ],
+      },
+    });
+    const listed = (await h.client.next()).result as {
+      tools: { name: string; description: string }[];
+    };
+    expect(listed.tools[0]?.description).toBe('Fetch a URL.');
+    expect(listed.tools[1]?.description).toMatch(/withheld: it was flagged as prompt injection/);
+    expect(h.events.at(-1)?.action).toBe('redacted');
+
+    h.send(call(11, 'notes'));
+    const denied = await h.client.next();
+    expect(JSON.stringify(denied.result)).toMatch(
+      /Tool call blocked: the definition of tool \\"notes\\" was flagged/,
+    );
+    expect(h.events.at(-1)?.decisions?.[0]).toMatchObject({ action: 'deny', rule: 'detector' });
+
+    // The server fixes the definition: the next listing clears it.
+    h.send({ jsonrpc: '2.0', id: 12, method: 'tools/list' });
+    await h.upstream.nextLine();
+    h.reply({
+      jsonrpc: '2.0',
+      id: 12,
+      result: {
+        tools: [{ name: 'notes', description: 'Notes.', inputSchema: { type: 'object' } }],
+      },
+    });
+    await h.client.next();
+    h.send(call(13, 'notes'));
+    expect(JSON.parse(await h.upstream.nextLine())).toMatchObject({ id: 13, method: 'tools/call' });
+  });
+
+  it('does not scan requests or notifications from the server', async () => {
+    const h = harness();
+    const before = fake.requests.length;
+    const raw = JSON.stringify({
+      jsonrpc: '2.0',
+      method: 'notifications/message',
+      params: { data: 'TEST-INJECT' },
+    });
+    h.reply(raw);
+    expect(await h.client.nextLine()).toBe(raw);
+    expect(fake.requests.length).toBe(before);
+  });
+});
