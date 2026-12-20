@@ -1,0 +1,215 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
+import { ConfigError, loadConfigFile, parseConfig } from '../src/config/load.js';
+
+const EXAMPLE_PATH = fileURLToPath(new URL('../../../policies/example.yaml', import.meta.url));
+const exampleText = readFileSync(EXAMPLE_PATH, 'utf8');
+
+/** The example policy as a plain object, so each test can break one thing. */
+function example(): Record<string, unknown> {
+  return parseYaml(exampleText) as Record<string, unknown>;
+}
+
+const DELETE = Symbol('delete');
+
+/** The example policy with each dotted `path` replaced (or deleted), as YAML text. */
+function withChanges(changes: readonly (readonly [path: string, value: unknown])[]): string {
+  const cfg = example();
+  for (const [path, value] of changes) {
+    const keys = path.split('.');
+    const last = keys.pop();
+    if (last === undefined) throw new Error('empty path');
+    let node: Record<string, unknown> = cfg;
+    for (const key of keys) {
+      const next = node[key];
+      if (typeof next !== 'object' || next === null) throw new Error(`no object at ${key}`);
+      node = next as Record<string, unknown>;
+    }
+    if (value === DELETE) {
+      // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
+      delete node[last];
+    } else {
+      node[last] = value;
+    }
+  }
+  return stringifyYaml(cfg);
+}
+
+function withChange(path: string, value: unknown): string {
+  return withChanges([[path, value]]);
+}
+
+function issuesOf(text: string): { path: string; message: string }[] {
+  try {
+    parseConfig(text, 'test.yaml');
+  } catch (err) {
+    expect(err).toBeInstanceOf(ConfigError);
+    return [...(err as ConfigError).issues];
+  }
+  throw new Error('expected config to be rejected');
+}
+
+describe('config loader: valid files', () => {
+  it('accepts policies/example.yaml', async () => {
+    const config = await loadConfigFile(EXAMPLE_PATH);
+    expect(config.version).toBe(1);
+    expect(Object.keys(config.servers)).toEqual(['filesystem', 'fetch', 'github']);
+    expect(config.detector.thresholds).toEqual({ annotate: 0.5, redact: 0.75, block: 0.92 });
+    expect(config.servers.filesystem?.tools.read_file?.args?.path?.deny_globs).toContain(
+      '**/.ssh/**',
+    );
+    expect(config.servers.filesystem?.tools.write_file).toMatchObject({
+      action: 'require_approval',
+      rate_limit: { per_minute: 10 },
+    });
+    expect(config.servers.fetch?.tools.fetch?.inbound).toEqual({
+      scan: true,
+      min_action: 'annotate',
+    });
+  });
+
+  it('fills defaults and fails closed when the detector section is omitted', () => {
+    const config = parseConfig('version: 1\nservers:\n  fs:\n    command: npx\n', 'minimal.yaml');
+    expect(config.detector).toEqual({
+      url: 'http://127.0.0.1:8787',
+      max_tier: 3,
+      deadline_ms: 120,
+      on_detector_failure: 'block',
+      thresholds: { annotate: 0.5, redact: 0.75, block: 0.92 },
+    });
+    expect(config.audit).toEqual({ db: './data/audit.db', log_payloads: 'redacted' });
+    expect(config.pinning.mode).toBe('alert');
+    expect(config.servers.fs).toEqual({ command: 'npx', args: [], tools: {} });
+  });
+
+  it('defaults on_detector_failure to block when only part of the detector section is set', () => {
+    const config = parseConfig(
+      'version: 1\ndetector:\n  deadline_ms: 80\nservers:\n  fs: { command: npx }\n',
+    );
+    expect(config.detector.on_detector_failure).toBe('block');
+    expect(config.detector.deadline_ms).toBe(80);
+  });
+});
+
+describe('config loader: bad thresholds', () => {
+  it.each([
+    ['above 1', { annotate: 0.5, redact: 0.75, block: 1.5 }, 'detector.thresholds.block'],
+    ['below 0', { annotate: -0.1, redact: 0.75, block: 0.92 }, 'detector.thresholds.annotate'],
+    [
+      'not a number',
+      { annotate: 'high', redact: 0.75, block: 0.92 },
+      'detector.thresholds.annotate',
+    ],
+    ['out of order', { annotate: 0.8, redact: 0.75, block: 0.92 }, 'detector.thresholds'],
+    ['equal', { annotate: 0.5, redact: 0.92, block: 0.92 }, 'detector.thresholds'],
+    ['missing key', { annotate: 0.5, redact: 0.75 }, 'detector.thresholds.block'],
+  ])('rejects thresholds that are %s', (_name, thresholds, path) => {
+    const issues = issuesOf(withChange('detector.thresholds', thresholds));
+    expect(issues.map((i) => i.path)).toContain(path);
+  });
+
+  it('rejects an unknown threshold key', () => {
+    const issues = issuesOf(withChange('detector.thresholds.quarantine', 0.99));
+    expect(issues[0]?.path).toBe('detector.thresholds');
+    expect(issues[0]?.message).toMatch(/quarantine/);
+  });
+
+  it.each([
+    ['max_tier', 4],
+    ['max_tier', 1.5],
+    ['deadline_ms', 0],
+    ['deadline_ms', -5],
+  ])('rejects detector.%s = %s', (key, value) => {
+    const issues = issuesOf(withChange(`detector.${key}`, value));
+    expect(issues.map((i) => i.path)).toContain(`detector.${key}`);
+  });
+});
+
+describe('config loader: unknown actions', () => {
+  it('rejects an unknown tool action', () => {
+    const issues = issuesOf(withChange('servers.filesystem.tools.read_file.action', 'permit'));
+    expect(issues.map((i) => i.path)).toEqual(['servers.filesystem.tools.read_file.action']);
+  });
+
+  it('rejects a tool policy without an action', () => {
+    const issues = issuesOf(withChange('servers.github.tools.push_files.action', DELETE));
+    expect(issues.map((i) => i.path)).toEqual(['servers.github.tools.push_files.action']);
+  });
+
+  it('rejects an unknown on_detector_failure action', () => {
+    const issues = issuesOf(withChange('detector.on_detector_failure', 'ignore'));
+    expect(issues.map((i) => i.path)).toEqual(['detector.on_detector_failure']);
+  });
+
+  it('rejects an unknown inbound min_action', () => {
+    const issues = issuesOf(
+      withChange('servers.fetch.tools.fetch.inbound.min_action', 'quarantine'),
+    );
+    expect(issues.map((i) => i.path)).toEqual(['servers.fetch.tools.fetch.inbound.min_action']);
+  });
+
+  it('rejects unknown pinning modes and payload logging levels', () => {
+    const issues = issuesOf(
+      withChanges([
+        ['pinning.mode', 'warn'],
+        ['audit.log_payloads', 'everything'],
+      ]),
+    );
+    expect(issues.map((i) => i.path).sort()).toEqual(['audit.log_payloads', 'pinning.mode']);
+  });
+});
+
+describe('config loader: other invalid files', () => {
+  it('rejects typos in rule keys instead of silently ignoring them', () => {
+    const issues = issuesOf(
+      withChanges([
+        ['servers.filesystem.tools.read_file.args.path.deny_glob', ['**/.ssh/**']],
+        ['servers.filesystem.tools.read_file.args.path.deny_globs', DELETE],
+      ]),
+    );
+    expect(issues[0]?.path).toBe('servers.filesystem.tools.read_file.args.path');
+    expect(issues[0]?.message).toMatch(/deny_glob/);
+  });
+
+  it('rejects an invalid regex', () => {
+    const issues = issuesOf(
+      withChange('servers.fetch.tools.fetch.args.url.deny_regex', ['(unclosed']),
+    );
+    expect(issues.map((i) => i.path)).toEqual(['servers.fetch.tools.fetch.args.url.deny_regex.0']);
+  });
+
+  it('rejects an empty rate limit', () => {
+    const issues = issuesOf(withChange('servers.filesystem.tools.write_file.rate_limit', {}));
+    expect(issues.map((i) => i.path)).toEqual(['servers.filesystem.tools.write_file.rate_limit']);
+  });
+
+  it('rejects server names using the reserved "__" separator', () => {
+    const issues = issuesOf('version: 1\nservers:\n  my__fs: { command: npx }\n');
+    expect(issues[0]?.path).toBe('servers.my__fs');
+  });
+
+  it('rejects an unsupported version, a missing server list and a bad detector url', () => {
+    const issues = issuesOf('version: 2\ndetector:\n  url: ftp://example.com\n');
+    expect(issues.map((i) => i.path).sort()).toEqual(['detector.url', 'servers', 'version']);
+  });
+
+  it('rejects an empty server map', () => {
+    expect(issuesOf('version: 1\nservers: {}\n').map((i) => i.path)).toEqual(['servers']);
+  });
+
+  it('reports YAML syntax errors as a ConfigError', () => {
+    const issues = issuesOf('version: 1\nservers: [unclosed\n');
+    expect(issues[0]?.message).toMatch(/YAML parse error/);
+  });
+
+  it('rejects duplicate keys', () => {
+    const issues = issuesOf('version: 1\nversion: 1\nservers:\n  fs: { command: npx }\n');
+    expect(issues[0]?.message).toMatch(/YAML parse error/);
+  });
+
+  it('names the file in the error message', () => {
+    expect(() => parseConfig('version: 3', 'policies/bad.yaml')).toThrow(/policies\/bad\.yaml/);
+  });
+});
