@@ -49,6 +49,16 @@
 - **Ids are tracked in both directions.** `protocol/router.ts` keeps separate maps for client-sent and server-sent requests (both sides may use id 1 at once), links `notifications/progress` by token, and marks requests hit by `notifications/cancelled`. A late response to a cancelled request is still forwarded.
 - **Shutdown follows the spec.** When the client closes stdin, the proxy closes the upstream's stdin, waits, then sends SIGTERM and then SIGKILL (`taskkill /T` on Windows). When the upstream exits, the proxy exits with its code.
 
+### Policy on `tools/call` (M2)
+- **The engine.** `policy/engine.ts` is pure. An exact tool name wins, then `"*"`, and a tool the policy doesn't list is **denied**. With no config file the proxy runs audit-only and allows everything; it says so at startup.
+- **What a blocked call returns.** The firewall answers the request itself with a valid `tools/call` result: `isError: true` and the text `[mcp-firewall] Tool call blocked: <reason>`, plus `resultType: "complete"` for 2026-07-28 style requests. It's a tool error rather than a protocol error, so the model sees why and can adapt. The upstream never sees the call, and the audit row has `decision = 'blocked'` and the reason.
+- **`require_approval`.** The call goes to an `Approver`. With none configured it is denied (fail closed).
+  - While a call waits, other traffic keeps flowing.
+  - A `notifications/cancelled` for it ends the wait, sends no reply and isn't forwarded (`decision = 'handled'`).
+  - A timeout (120 s) or an approver error denies the call.
+  - The human-facing approver is not built yet; see `docs/BLOCKERS.md`.
+- **Legacy batches.** A batch containing any call that isn't allowed is refused whole, because forwarding original bytes means it can't be split. Every request in it gets an answer.
+
 Possible actions on inbound content: `allow`, `annotate` (prefix content with a warning block the model sees), `redact` (replace flagged spans), `block` (return `isError: true` with a reason). Which action applies depends on score thresholds set in the policy.
 
 ## Detector API

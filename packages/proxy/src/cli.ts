@@ -7,6 +7,7 @@ import { Command, CommanderError } from 'commander';
 import { AuditLogger } from './audit/logger.js';
 import { ConfigError, loadConfigFile } from './config/load.js';
 import type { FirewallConfig } from './config/schema.js';
+import { decide, type ServerPolicy } from './policy/engine.js';
 import { ProxySession } from './proxy/session.js';
 import { exited, spawnUpstream, stopUpstream, type UpstreamSpec } from './upstream/spawn.js';
 
@@ -123,6 +124,15 @@ async function runProxy(opts: ProxyOptions): Promise<number> {
   const audit = openAudit(opts, resolved);
   if (typeof audit === 'number') return audit;
 
+  // No config means audit-only (M1 behaviour); with a config, unlisted tools are denied.
+  const policy: ServerPolicy =
+    resolved.config === undefined
+      ? null
+      : (resolved.config.servers[resolved.serverName]?.tools ?? {});
+  if (policy !== null && Object.values(policy).some((t) => t.action === 'require_approval')) {
+    log('tools marked require_approval will be denied: no approver is configured yet');
+  }
+
   const child = spawnUpstream(resolved.spec);
   const spawnFailed = new Promise<number>((resolve) => {
     child.once('error', (err) => {
@@ -135,6 +145,8 @@ async function runProxy(opts: ProxyOptions): Promise<number> {
     client: { input: process.stdin, output: process.stdout },
     upstream: { input: child.stdout, output: child.stdin },
     log,
+    server: resolved.serverName,
+    policy: (call) => decide(call, policy),
     onEvent: (event) => {
       audit.record(event);
     },

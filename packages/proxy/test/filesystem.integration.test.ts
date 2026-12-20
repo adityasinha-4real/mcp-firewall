@@ -264,3 +264,95 @@ describe(
     });
   },
 );
+
+describe('policy enforcement against server-filesystem', { timeout: 120_000 }, () => {
+  it('blocks denied and unapproved tools, lets allowed ones through, and audits the decisions', async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'mcpfw-policy-')));
+    const allowed = join(dir, 'allowed');
+    mkdirSync(allowed);
+    writeFileSync(join(allowed, 'keep.txt'), 'original');
+    const config = join(dir, 'mcp-firewall.yaml');
+    const db = join(dir, 'audit.db');
+    writeFileSync(
+      config,
+      [
+        'version: 1',
+        'servers:',
+        '  filesystem:',
+        `    command: ${quote(process.execPath)}`,
+        `    args: [${quote(SERVER)}, ${quote(allowed)}]`,
+        '    tools:',
+        '      write_file: { action: deny }',
+        '      move_file: { action: require_approval }',
+        '      read_text_file: { action: allow }',
+        '      list_allowed_directories: { action: allow }',
+        // edit_file is not listed: denied by default
+      ].join('\n'),
+    );
+    const { client, transport } = SDKS.v1({
+      command: process.execPath,
+      args: [
+        '--import',
+        'tsx',
+        CLI,
+        '--config',
+        config,
+        '--server',
+        'filesystem',
+        '--audit-db',
+        db,
+      ],
+      cwd: PKG,
+    });
+    await client.connect(transport);
+    type Result = { isError?: boolean; content: { text: string }[] };
+    const call = (name: string, args: Record<string, unknown>) =>
+      client.callTool({ name, arguments: args }) as Promise<Result>;
+    try {
+      const write = await call('write_file', { path: join(allowed, 'evil.txt'), content: 'x' });
+      expect(write.isError).toBe(true);
+      expect(write.content[0]?.text).toMatch(/blocked: tool "write_file" is denied/);
+
+      const move = await call('move_file', {
+        source: join(allowed, 'keep.txt'),
+        destination: join(allowed, 'moved.txt'),
+      });
+      expect(move.content[0]?.text).toMatch(/requires approval .*no approver/);
+
+      const edit = await call('edit_file', {
+        path: join(allowed, 'keep.txt'),
+        edits: [],
+        dryRun: false,
+      });
+      expect(edit.content[0]?.text).toMatch(/not in the policy/);
+
+      const read = await call('read_text_file', { path: join(allowed, 'keep.txt') });
+      expect(read.isError).toBeFalsy();
+      expect(read.content[0]?.text).toBe('original');
+    } finally {
+      await client.close();
+    }
+    // Nothing the policy blocked happened on disk.
+    expect(() => readFileSync(join(allowed, 'evil.txt'))).toThrow();
+    expect(readFileSync(join(allowed, 'keep.txt'), 'utf8')).toBe('original');
+
+    const audit = new Database(db, { readonly: true });
+    const rows = audit
+      .prepare(
+        "SELECT tool, decision, reason FROM events WHERE method = 'tools/call' AND direction = 'client_to_server' ORDER BY id",
+      )
+      .all();
+    audit.close();
+    const typed = rows as { tool: string; decision: string; reason: string | null }[];
+    expect(typed.map((r) => [r.tool, r.decision])).toEqual([
+      ['write_file', 'blocked'],
+      ['move_file', 'blocked'],
+      ['edit_file', 'blocked'],
+      ['read_text_file', 'forwarded'],
+    ]);
+    expect(typed[0]?.reason).toMatch(/denied by tools\.write_file/);
+    expect(typed[1]?.reason).toMatch(/no approver/);
+    expect(typed[2]?.reason).toMatch(/not in the policy/);
+    expect(typed[3]?.reason).toBeNull();
+  });
+});

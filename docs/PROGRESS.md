@@ -2,6 +2,20 @@
 
 Newest first. One entry per working session or loop iteration: what changed, what's verified, what's next.
 
+## 2026-12-20: M2 task 1, per-tool allow / deny / require_approval
+- `policy/engine.ts` (pure): an exact name wins, then `"*"`; unlisted tools are denied, and prototype-key tool names can't slip through.
+- Session gate: a blocked call gets an `isError` result (with `resultType` for 2026-07-28) and never reaches the upstream.
+- `require_approval` goes through a pluggable `Approver`.
+  - No approver means deny.
+  - A pending approval doesn't block other traffic; cancel, timeout or an approver error end it.
+  - A batch containing a blocked call is refused whole.
+- Bug found by the tests: a cancel didn't end the wait when the approver ignored its abort signal. The cancel now ends the wait directly.
+- Behaviour change: with a config, tools not in the policy are now denied. One e2e config needed an explicit `"*": allow`.
+- E2E against the real filesystem server: `write_file` denied, `move_file` awaiting approval, `edit_file` unlisted. Nothing changed on disk, `read_text_file` still works, and the audit rows show each decision.
+- Pending decision (not blocking): how a human approves. See `docs/BLOCKERS.md`.
+- Tests: 166 in proxy.
+- Next: argument rules (JSON Schema, path globs, URL lists, regex).
+
 ## 2026-12-20: M1 task 3, integration with server-filesystem and Claude Code
 - `test/filesystem.integration.test.ts` runs against the real `@modelcontextprotocol/server-filesystem` 2.5.0:
   - Both SDK client generations (`@modelcontextprotocol/sdk` 1.32.3, `@modelcontextprotocol/client` 2.6.0) run 10 tool calls (reads, a write, search, file info, a denied path, an unknown tool) directly and through the firewall. The transcripts must be identical.

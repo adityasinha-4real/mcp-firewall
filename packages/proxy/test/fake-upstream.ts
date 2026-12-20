@@ -10,6 +10,7 @@
  * - test/write_raw     -> writes params.line verbatim to stdout (to emit invalid output)
  * - test/notifications -> result { methods: [<notification methods received>] }
  * - test/exit          -> exits with params.code
+ * - test/received      -> result { calls: [<tools/call names received>] }
  */
 import { realpathSync } from 'node:fs';
 import type { Readable, Writable } from 'node:stream';
@@ -28,6 +29,7 @@ export function runFakeUpstream(
   };
   const cancelled: unknown[] = [];
   const notifications: string[] = [];
+  const calls: string[] = [];
   const waitingForClient = new Map<string, (msg: Json) => void>();
   let nextServerId = 1;
 
@@ -70,6 +72,7 @@ export function runFakeUpstream(
         });
         return;
       case 'tools/call': {
+        calls.push(String(params.name));
         const meta = (params._meta ?? {}) as Json;
         if (meta.progressToken !== undefined) {
           for (const progress of [1, 2]) {
@@ -105,6 +108,9 @@ export function runFakeUpstream(
       }
       case 'test/write_raw':
         output.write(`${String(params.line)}\n`);
+        return;
+      case 'test/received':
+        reply({ calls });
         return;
       case 'test/exit':
         onExit(Number(params.code ?? 0));

@@ -133,6 +133,8 @@ describe('mcp-firewall CLI (real processes over stdio)', { timeout: 30_000 }, ()
         '  fake:',
         `    command: ${quote(process.execPath)}`,
         `    args: ["--import", "tsx", ${quote(FAKE)}]`,
+        '    tools:',
+        '      "*": { action: allow }',
       ].join('\n'),
     );
     const secret = ['gh', 'p_', 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'].join('');

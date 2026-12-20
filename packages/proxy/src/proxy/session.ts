@@ -1,4 +1,6 @@
 import type { Readable, Writable } from 'node:stream';
+import { blockedToolResult, blockedToolResultValue, isStatelessRequest } from '../actions/apply.js';
+import type { Decision, ToolCall } from '../policy/engine.js';
 import { Router, type PendingRequest, type Side } from '../protocol/router.js';
 import {
   CancelledParamsSchema,
@@ -8,7 +10,9 @@ import {
   errorResponse,
   progressTokenOf,
   toolNameOf,
+  type JsonRpcRequest,
   type Message,
+  type RequestId,
 } from '../protocol/schemas.js';
 import { DEFAULT_MAX_LINE_CHARS, LineWriter, readLines } from '../transport/stdio.js';
 
@@ -24,10 +28,23 @@ export interface ProxyEvent {
   readonly messages: readonly Message[];
   /** The request each message relates to (a response's request, a cancel's target...). */
   readonly related: readonly (PendingRequest | undefined)[];
-  readonly action: 'forwarded' | 'rejected';
+  /**
+   * `forwarded`: passed on unchanged. `rejected`: invalid, not forwarded. `blocked`: a policy
+   * decision stopped it and the firewall answered. `handled`: consumed by the firewall (a cancel
+   * for a call still waiting for approval, which the upstream never saw).
+   */
+  readonly action: 'forwarded' | 'rejected' | 'blocked' | 'handled';
   readonly reason?: string;
+  /** The policy decision for a `tools/call` (one per message; undefined for other messages). */
+  readonly decisions?: readonly (Decision | undefined)[];
   readonly at: number;
 }
+
+/** Asks a human whether a call may run. Must honour `signal` (cancel or timeout). */
+export type Approver = (
+  request: { call: ToolCall; reason: string },
+  signal: AbortSignal,
+) => Promise<boolean>;
 
 export interface SessionOptions {
   /** The MCP client: we read its requests from `input` and write to `output` (our stdout). */
@@ -40,7 +57,17 @@ export interface SessionOptions {
   maxLineChars?: number;
   /** End `client.output` when the upstream closes. Off for process.stdout. */
   endClientOutput?: boolean;
+  /** Server name, for policy decisions and messages. */
+  server?: string;
+  /** Policy for `tools/call`. Without one, every call is forwarded (audit-only). */
+  policy?: (call: ToolCall) => Decision;
+  /** Without an approver, `require_approval` denies (fail closed). */
+  approver?: Approver;
+  /** Deny an approval that takes longer than this. Default 120 s. */
+  approvalTimeoutMs?: number;
 }
+
+const idKey = (id: RequestId): string => `${typeof id}:${String(id)}`;
 
 /**
  * A transparent stdio proxy session.
@@ -59,6 +86,8 @@ export class ProxySession {
   private readonly maxLineChars: number;
   private clientDone?: Promise<void>;
   private serverDone?: Promise<void>;
+  /** tools/call requests waiting for a human, by request id. */
+  private readonly awaitingApproval = new Map<string, AbortController>();
 
   constructor(private readonly opts: SessionOptions) {
     this.now = opts.now ?? Date.now;
@@ -127,8 +156,180 @@ export class ProxySession {
       await this.toClient.write(errorResponse(c.id, c.code, message));
       return;
     }
+    if (this.opts.policy !== undefined && c.messages.some(isToolCall)) {
+      await this.gate(line, c.messages, c.batch);
+      return;
+    }
+    if (c.messages.length === 1 && this.consumeCancel(line, c.messages[0])) return;
     this.emitForwarded('client', line, c.messages);
     await this.toServer.write(line);
+  }
+
+  private decideCall(request: JsonRpcRequest): Decision {
+    const policy = this.opts.policy;
+    if (policy === undefined) return { action: 'allow', rule: 'audit-only' };
+    const params = request.params;
+    const args =
+      typeof params === 'object' && !Array.isArray(params) ? params.arguments : undefined;
+    const tool = typeof params === 'object' && !Array.isArray(params) ? params.name : undefined;
+    if (typeof tool !== 'string') {
+      return { action: 'deny', rule: 'protocol', reason: 'tools/call without a tool name' };
+    }
+    return policy({ server: this.opts.server ?? 'upstream', tool, args });
+  }
+
+  /** Apply the policy to a line containing at least one tools/call. */
+  private async gate(line: string, messages: readonly Message[], batch: boolean): Promise<void> {
+    const decisions = messages.map((m) => (isToolCall(m) ? this.decideCall(m.message) : undefined));
+
+    if (batch) {
+      if (decisions.every((d) => d === undefined || d.action === 'allow')) {
+        this.emitForwarded('client', line, messages, decisions);
+        await this.toServer.write(line);
+        return;
+      }
+      // The original bytes can't be split, so a batch with a blocked call is refused whole.
+      const replies = messages.flatMap((m, i) => {
+        if (m.kind !== 'request') return [];
+        const d = decisions[i];
+        if (d !== undefined) {
+          const why = d.action === 'allow' ? 'batch contained a blocked tool call' : d.reason;
+          return [blockedToolResultValue(m.message.id, why, isStatelessRequest(m.message))];
+        }
+        return [
+          JSON.parse(
+            errorResponse(
+              m.message.id,
+              INVALID_REQUEST,
+              'mcp-firewall: batch rejected because it contained a blocked tool call',
+            ),
+          ) as unknown,
+        ];
+      });
+      this.emit(
+        'client',
+        line,
+        messages,
+        'blocked',
+        decisions,
+        'batch contained a blocked tool call',
+      );
+      if (replies.length > 0) await this.toClient.write(JSON.stringify(replies));
+      return;
+    }
+
+    const m = messages[0];
+    const decision = decisions[0];
+    if (m === undefined || m.kind !== 'request' || decision === undefined) return;
+    switch (decision.action) {
+      case 'allow':
+        this.emitForwarded('client', line, messages, decisions);
+        await this.toServer.write(line);
+        return;
+      case 'deny':
+        this.emit('client', line, messages, 'blocked', decisions, decision.reason);
+        await this.toClient.write(blockedToolResult(m.message, decision.reason));
+        return;
+      case 'require_approval':
+        // Don't hold up the rest of the traffic while a human decides.
+        void this.awaitApproval(line, m.message, messages, decision);
+        return;
+    }
+  }
+
+  private async awaitApproval(
+    line: string,
+    request: JsonRpcRequest,
+    messages: readonly Message[],
+    decision: Extract<Decision, { action: 'require_approval' }>,
+  ): Promise<void> {
+    const approver = this.opts.approver;
+    if (approver === undefined) {
+      const reason = `${decision.reason}, but no approver is configured`;
+      this.emit('client', line, messages, 'blocked', [decision], reason);
+      await this.toClient.write(blockedToolResult(request, reason));
+      return;
+    }
+
+    const controller = new AbortController();
+    const key = idKey(request.id);
+    this.awaitingApproval.set(key, controller);
+    const timeoutMs = this.opts.approvalTimeoutMs ?? 120_000;
+    let timer: NodeJS.Timeout | undefined;
+    const timedOut = new Promise<'timeout'>((resolve) => {
+      timer = setTimeout(() => {
+        resolve('timeout');
+      }, timeoutMs);
+    });
+    const params = request.params;
+    const call: ToolCall = {
+      server: this.opts.server ?? 'upstream',
+      tool: typeof params === 'object' && !Array.isArray(params) ? String(params.name) : '',
+      args: typeof params === 'object' && !Array.isArray(params) ? params.arguments : undefined,
+    };
+
+    // A cancel ends the wait even if the approver ignores its signal.
+    const cancelled = new Promise<'cancelled'>((resolve) => {
+      controller.signal.addEventListener('abort', () => {
+        resolve('cancelled');
+      });
+    });
+
+    let outcome: boolean | 'timeout' | 'error' | 'cancelled';
+    try {
+      outcome = await Promise.race([
+        approver({ call, reason: decision.reason }, controller.signal),
+        timedOut,
+        cancelled,
+      ]);
+    } catch (err) {
+      this.log(`approver failed: ${String(err)}`);
+      outcome = 'error';
+    } finally {
+      clearTimeout(timer);
+      this.awaitingApproval.delete(key);
+    }
+
+    if (outcome === 'cancelled' || (controller.signal.aborted && outcome !== 'timeout')) {
+      // The client cancelled while waiting: per the spec, send nothing back.
+      this.emit(
+        'client',
+        line,
+        messages,
+        'blocked',
+        [decision],
+        'cancelled by the client while awaiting approval',
+      );
+      return;
+    }
+    if (outcome === true) {
+      const approved: Decision = { action: 'allow', rule: `${decision.rule} (approved)` };
+      this.emitForwarded('client', line, messages, [approved]);
+      await this.toServer.write(line);
+      return;
+    }
+    if (outcome === 'timeout') controller.abort();
+    const why =
+      outcome === 'timeout'
+        ? `approval timed out after ${timeoutMs} ms`
+        : outcome === 'error'
+          ? 'the approver failed'
+          : 'approval denied';
+    const reason = `${decision.reason}: ${why}`;
+    this.emit('client', line, messages, 'blocked', [decision], reason);
+    await this.toClient.write(blockedToolResult(request, reason));
+  }
+
+  /** A cancel for a call still awaiting approval: abort the approval, don't forward. */
+  private consumeCancel(line: string, m: Message | undefined): boolean {
+    if (m?.kind !== 'notification' || m.message.method !== 'notifications/cancelled') return false;
+    const p = CancelledParamsSchema.safeParse(m.message.params);
+    if (!p.success) return false;
+    const controller = this.awaitingApproval.get(idKey(p.data.requestId));
+    if (controller === undefined) return false;
+    controller.abort();
+    this.emit('client', line, [m], 'handled', undefined, 'cancelled a call awaiting approval');
+    return true;
   }
 
   private async fromServer(line: string): Promise<void> {
@@ -189,9 +390,43 @@ export class ProxySession {
     });
   }
 
-  private emitForwarded(from: Side, raw: string, messages: readonly Message[]): void {
+  private emitForwarded(
+    from: Side,
+    raw: string,
+    messages: readonly Message[],
+    decisions?: readonly (Decision | undefined)[],
+  ): void {
     const related = this.track(from, messages);
-    this.opts.onEvent?.({ from, raw, messages, related, action: 'forwarded', at: this.now() });
+    this.opts.onEvent?.({
+      from,
+      raw,
+      messages,
+      related,
+      action: 'forwarded',
+      ...(decisions === undefined ? {} : { decisions }),
+      at: this.now(),
+    });
+  }
+
+  /** An event for messages the firewall answered or consumed itself (not tracked). */
+  private emit(
+    from: Side,
+    raw: string,
+    messages: readonly Message[],
+    action: 'blocked' | 'handled',
+    decisions: readonly (Decision | undefined)[] | undefined,
+    reason: string,
+  ): void {
+    this.opts.onEvent?.({
+      from,
+      raw,
+      messages,
+      related: messages.map(() => undefined),
+      action,
+      reason,
+      ...(decisions === undefined ? {} : { decisions }),
+      at: this.now(),
+    });
   }
 
   private emitRejected(from: Side, raw: string, reason: string): void {
@@ -205,4 +440,8 @@ export class ProxySession {
       at: this.now(),
     });
   }
+}
+
+function isToolCall(m: Message): m is { kind: 'request'; message: JsonRpcRequest } {
+  return m.kind === 'request' && m.message.method === 'tools/call';
 }
