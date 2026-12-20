@@ -2,6 +2,25 @@
 
 Newest first. One entry per working session or loop iteration: what changed, what's verified, what's next.
 
+## 2026-12-21: M5 task 1, the dashboard
+- **Proxy: detections are now recorded** (schema v2). The `detections` table existed since M1 but nothing wrote it. Now:
+  - the inspector returns each notable verdict with its final action and the scanned text;
+  - the session attaches them to the event;
+  - the logger writes one row each, joined to the result or `tools/list` event.
+- Spans are stored as excerpts: the passage plus 120 characters of context each side (`src/audit/excerpt.ts`). The dashboard can therefore highlight them without the scanned text being stored.
+  - Secrets are located on the whole text first, so no cut can leave a fragment, such as a private-key body whose BEGIN line falls outside the window. That case is tested.
+  - Found while testing: the redactor's catch-all for unterminated keys also matches a complete key, unless the patterns are applied in order. `secretRanges` masks earlier matches to keep the same semantics.
+- **Dashboard** (`packages/dashboard`, Next.js App Router, server components, no client JS):
+  - pages: overview tiles and sessions; a timeline filtered by server, method, tool, direction, session, decision (multiple) and detector-flagged, with keyset pagination; event detail with metadata, redaction hits, detections with highlighted spans, the same-id request or response, and the stored payload; a detection list filtered by label, source, server and minimum score; and pins (rug-pull alerts parsed from event reasons, plus the pins table);
+  - read-only by construction (`readonly`, `query_only`), with zod on every row and URL parameter and malformed JSON columns degrading to empty;
+  - served with `X-Frame-Options: DENY`, `no-store` and `no-referrer`, and bound to 127.0.0.1.
+- Fixed a packaging bug: `better-sqlite3` was never declared in `packages/proxy/package.json` or the lockfile. It only resolved from a leftover install, so a clean install (CI) would have failed. It is now declared in the proxy and the dashboard.
+- Tests:
+  - proxy: 11 new (excerpts, including split secrets; detections through a real session; the v1 to v2 upgrade);
+  - dashboard: 19 (queries against a fixture db built with the proxy's own logger, plus views, escaping of `<script>` in spans and filters).
+- Checks: `next build` is clean. A smoke run of `next start` on a fixture db gave 200 on every page, 404 for unknown or invalid ids, the span highlighted and its HTML escaped, and the security headers present.
+- Known gaps: there is no live refresh (reload the page), the pins page needs pins in the audit db (the default store), and nothing can approve a pin from the UI, because the dashboard is read-only by design.
+
 ## 2026-12-21: M4 task 3 (part 2 of 2), Streamable HTTP upstreams
 - A server can now be remote: `url:` (plus optional `headers:` with `${ENV_VAR}` expansion) in the config, or `--upstream https://...`. It works in single-server and `--aggregate` mode. Config validation requires exactly one of `command` or `url`.
 - `src/transport/http.ts` (`HttpUpstream`) has the same line-stream shape as a child process, so policy, pins, detection and audit apply unchanged:

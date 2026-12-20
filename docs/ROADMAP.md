@@ -36,7 +36,7 @@ Work top to bottom. Each milestone ends with something you can demo.
 - **Demo:** an obfuscated A8 attack is caught by tier 3 and missed by the regex baseline.
 
 ## M5: Dashboard + end-to-end eval (week 7)
-- [ ] Next.js dashboard: event timeline, detection detail with highlighted spans, pin-change alerts, policy-decision filters
+- [x] Next.js dashboard: event timeline, detection detail with highlighted spans, pin-change alerts, policy-decision filters
 - [ ] E2E harness: scripted malicious MCP server plus an agent loop, measuring attack success rate with and without the firewall
 - [ ] Final `test` split run
 

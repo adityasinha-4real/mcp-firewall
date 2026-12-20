@@ -219,18 +219,22 @@ As implemented in M3 (`packages/detector/detector/cascade.py`):
 - **Known limit.** Normalization itself isn't interruptible. Its cost is linear: about 1 s per MB of adversarial text, and well under 1 ms for typical results. The proxy should cap the content size it sends (M3 task 4).
 
 ## Storage
-SQLite in WAL mode (`PRAGMA user_version` = schema version, currently 1). The path is `audit.db` from the policy, resolved relative to the policy file, because MCP clients start the proxy from arbitrary working directories. `--audit-db` overrides it. If the database can't be opened, the proxy refuses to start.
+SQLite in WAL mode (`PRAGMA user_version` = schema version, currently 2). The path is `audit.db` from the policy, resolved relative to the policy file, because MCP clients start the proxy from arbitrary working directories. `--audit-db` overrides it. If the database can't be opened, the proxy refuses to start.
 
 - `events`: one row per JSON-RPC message (a legacy batch gives several rows).
   - Columns: `id`, `ts` (ms), `session_id` (one UUID per proxy run), `direction` (`client_to_server` | `server_to_client`), `server`, `kind` (`request` | `notification` | `result` | `error` | `invalid`), `rpc_id` (JSON-encoded, so `1` and `"1"` stay distinct), `method`, `tool`, `payload`, `redactions`, `decision`, `reason` and `latency_ms`.
   - Responses and notifications inherit `method`, `tool` and `rpc_id` from the request they belong to, so a timeline can be joined without parsing payloads.
   - `latency_ms` is the request→response round trip, not the proxy's added latency.
-- `detections`: event_id, score, label, categories, spans. Created now, filled in M3.
+- `detections` (v2): one row per notable detector verdict, meaning any score above 0 or any span. Clean scans are not stored.
+  - Columns: `id`, `event_id` (the result or `tools/list` event), `source` (`tool_result` | `tool_description` | `resource` | `prompt`), `target` (the tool), `score`, `label`, `tier_reached`, `action` (what the inspector did), `categories` (JSON) and `spans` (JSON), plus `latency_ms` and `cached`.
+  - `spans` holds excerpts, not raw offsets alone. Each entry is `{start, end, rule, score, before, text, after}`: the flagged passage with up to 120 characters of context on each side (`audit/excerpt.ts`), and the offsets index the scanned text.
+  - Secrets are located on the whole scanned text before it is cut, so a cut that would split one moves to its edge and the secret is replaced whole. Each piece then goes through the redactor again. With `log_payloads: none` only the offsets are kept.
+  - Upgrading from v1 drops the old `detections` stub, which nothing had written.
 - `pins`: server, tool, sha256 of the canonical definition, first_seen, approved_by (`tofu` for trust on first use). Written by `pinning/store.ts`, in the file `pinning.store` names; by default that's the audit database.
 
 Payloads are always redacted (`audit/redact.ts`) before they are stored, whatever `log_payloads` says. `none` stores no payload, `redacted` also truncates strings over 16 KiB, and `full` skips the truncation. Redaction runs before truncation, so a cut never leaves half a secret. Rows are queued and written in one transaction per event-loop tick, off the forwarding path.
 
-The dashboard opens the database read-only.
+The dashboard (`packages/dashboard`) opens the database read-only (`readonly` plus `PRAGMA query_only`) and refuses schema versions it doesn't know. It has an overview, a filterable timeline (server, method, tool, direction, session, decision, detector-flagged), event detail with the detections' highlighted spans, a detection list, and pin-change alerts parsed from event reasons, alongside the pins table.
 
 ## Key design decisions
 - **Detector runs as a separate Python service.** The ML ecosystem is in Python, and keeping it out of process isolates crashes. We pay for that with a localhost HTTP hop, so the client uses keep-alive connections and in-process LRU caching keyed by content hash.

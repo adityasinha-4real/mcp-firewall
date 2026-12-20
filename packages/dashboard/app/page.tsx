@@ -1,14 +1,24 @@
+import { DbError } from '../components/ui';
+import { OverviewView } from '../components/views';
+import { load } from '../lib/load';
+import { listEvents, overview, parseEventFilters } from '../lib/queries';
+
+export const dynamic = 'force-dynamic';
+
 export default function Home() {
-  return (
-    <main style={{ maxWidth: 720, margin: '4rem auto', padding: '0 1.5rem', lineHeight: 1.5 }}>
-      <h1>MCP Firewall</h1>
-      <p>
-        The audit viewer is not built yet. It will show the event timeline, detections with
-        highlighted spans, tool-pin alerts and policy decisions (milestone M5).
-      </p>
-      <p>
-        The dashboard reads <code>data/audit.db</code> read-only.
-      </p>
-    </main>
+  const r = load((db) => ({
+    data: overview(db),
+    recent: listEvents(
+      db,
+      parseEventFilters({
+        decision: ['blocked', 'redacted', 'annotated', 'rejected'],
+        limit: '15',
+      }),
+    ).rows,
+  }));
+  return r.ok ? (
+    <OverviewView data={r.data.data} recent={r.data.recent} />
+  ) : (
+    <DbError message={r.error} />
   );
 }

@@ -18,6 +18,8 @@
     "vitest.config.ts",
     "app/**/*.ts",
     "app/**/*.tsx",
+    "lib/**/*.ts",
+    "components/**/*.tsx",
     "test/**/*.ts",
     "test/**/*.tsx",
     ".next/types/**/*.ts",
