@@ -6,14 +6,16 @@ import { fileURLToPath } from 'node:url';
 import { Command, CommanderError } from 'commander';
 import { AuditLogger } from './audit/logger.js';
 import { ConfigError, loadConfigFile } from './config/load.js';
-import type { FirewallConfig } from './config/schema.js';
+import type { FirewallConfig, ServerConfig } from './config/schema.js';
 import { DetectorClient } from './detector/client.js';
 import { Inspector } from './inbound/inspect.js';
-import { decide, type ServerPolicy } from './policy/engine.js';
+import { decide, type Decision, type ServerPolicy, type ToolCall } from './policy/engine.js';
 import { systemEnv } from './policy/env.js';
 import { RateLimiter } from './policy/ratelimit.js';
 import { PinChecker } from './pinning/pins.js';
 import { SqlitePinStore } from './pinning/store.js';
+import { PassThrough } from 'node:stream';
+import { Aggregator } from './proxy/aggregator.js';
 import { ProxySession } from './proxy/session.js';
 import { exited, spawnUpstream, stopUpstream, type UpstreamSpec } from './upstream/spawn.js';
 
@@ -45,6 +47,7 @@ async function checkConfig(path: string): Promise<number> {
 
 interface ProxyOptions {
   config: string;
+  aggregate?: boolean;
   server?: string;
   upstream?: string;
   auditDb?: string;
@@ -54,6 +57,12 @@ interface Resolved {
   spec: UpstreamSpec;
   config: FirewallConfig | undefined;
   serverName: string;
+}
+
+function specFor(server: ServerConfig): UpstreamSpec {
+  return server.env === undefined
+    ? { command: server.command, args: server.args }
+    : { command: server.command, args: server.args, env: server.env };
 }
 
 /** Decide what to spawn. Returns an exit code on a config problem. */
@@ -94,11 +103,7 @@ async function resolveUpstream(opts: ProxyOptions): Promise<Resolved | number> {
     );
     return EXIT_CONFIG;
   }
-  const spec: UpstreamSpec =
-    server.env === undefined
-      ? { command: server.command, args: server.args }
-      : { command: server.command, args: server.args, env: server.env };
-  return { spec, config, serverName: name ?? 'upstream' };
+  return { spec: specFor(server), config, serverName: name ?? 'upstream' };
 }
 
 /** The pin store, relative to the config file like the audit db. */
@@ -119,9 +124,26 @@ function openPins(opts: ProxyOptions, r: Resolved): PinChecker | undefined | num
 }
 
 /** Inbound detection, on whenever there is a config. Fail-closed handling lives in Inspector. */
-function openInspector(r: Resolved): { inspector: Inspector; client: DetectorClient } | undefined {
+function openInspector(
+  r: Resolved,
+  shared?: DetectorClient,
+): { inspector: Inspector; client: DetectorClient } | undefined {
   const config = r.config;
   if (config === undefined) return undefined;
+  const d = config.detector;
+  const tools = config.servers[r.serverName]?.tools ?? {};
+  const client = shared ?? openDetectorClient(config);
+  const inspector = new Inspector({
+    scan: client.scan,
+    server: r.serverName,
+    detector: d,
+    inboundFor: (tool) => (tool === undefined ? undefined : (tools[tool] ?? tools['*'])?.inbound),
+    log,
+  });
+  return { inspector, client };
+}
+
+function openDetectorClient(config: FirewallConfig): DetectorClient {
   const d = config.detector;
   const client = new DetectorClient({
     url: d.url,
@@ -131,14 +153,6 @@ function openInspector(r: Resolved): { inspector: Inspector; client: DetectorCli
     ...(d.timeout_ms === undefined ? {} : { timeoutMs: d.timeout_ms }),
     cacheSize: d.cache_size,
     maxScanChars: d.max_scan_chars,
-  });
-  const tools = config.servers[r.serverName]?.tools ?? {};
-  const inspector = new Inspector({
-    scan: client.scan,
-    server: r.serverName,
-    detector: d,
-    inboundFor: (tool) => (tool === undefined ? undefined : (tools[tool] ?? tools['*'])?.inbound),
-    log,
   });
   // Say early if the detector is down, rather than on the first blocked result.
   void client.health().then(
@@ -151,11 +165,15 @@ function openInspector(r: Resolved): { inspector: Inspector; client: DetectorCli
       );
     },
   );
-  return { inspector, client };
+  return client;
 }
 
 /** `audit.db` is relative to the config file: MCP clients start us from arbitrary directories. */
-function openAudit(opts: ProxyOptions, r: Resolved): AuditLogger | number {
+function openAudit(
+  opts: ProxyOptions,
+  r: Resolved,
+  sessionId: string = randomUUID(),
+): AuditLogger | number {
   const path =
     opts.auditDb !== undefined
       ? resolve(opts.auditDb)
@@ -165,7 +183,7 @@ function openAudit(opts: ProxyOptions, r: Resolved): AuditLogger | number {
   try {
     return AuditLogger.open({
       path,
-      sessionId: randomUUID(),
+      sessionId,
       server: r.serverName,
       logPayloads: r.config?.audit.log_payloads ?? 'redacted',
       log,
@@ -177,14 +195,8 @@ function openAudit(opts: ProxyOptions, r: Resolved): AuditLogger | number {
   }
 }
 
-async function runProxy(opts: ProxyOptions): Promise<number> {
-  const resolved = await resolveUpstream(opts);
-  if (typeof resolved === 'number') return resolved;
-  const audit = openAudit(opts, resolved);
-  if (typeof audit === 'number') return audit;
-  const pins = openPins(opts, resolved);
-  if (typeof pins === 'number') return pins;
-
+/** The `tools/call` policy of one server: engine decision, then its rate limits. */
+function buildPolicy(resolved: Resolved): (call: ToolCall) => Decision {
   // No config means audit-only (M1 behaviour); with a config, unlisted tools are denied.
   const serverConfig = resolved.config?.servers[resolved.serverName];
   const policy: ServerPolicy =
@@ -203,9 +215,130 @@ async function runProxy(opts: ProxyOptions): Promise<number> {
           ...(serverConfig.rate_limit === undefined ? {} : { rate_limit: serverConfig.rate_limit }),
         });
   if (policy !== null && Object.values(policy.tools).some((t) => t.action === 'require_approval')) {
-    log('tools marked require_approval will be denied: no approver is configured yet');
+    log(
+      `${resolved.serverName}: tools marked require_approval will be denied: no approver is configured yet`,
+    );
   }
+  return (call) => {
+    const decision = decide(call, policy, env);
+    return limiter === undefined ? decision : limiter.apply(call, decision);
+  };
+}
 
+/**
+ * `--aggregate`: every server in the config behind one endpoint. Each server keeps its own
+ * session (policy, pins, detection, audit rows under its name); the aggregator merges and routes.
+ */
+async function runAggregate(opts: ProxyOptions): Promise<number> {
+  if (opts.upstream !== undefined || opts.server !== undefined) {
+    log('--aggregate proxies every server in the config; drop --server and --upstream');
+    return EXIT_CONFIG;
+  }
+  let config: FirewallConfig;
+  try {
+    config = await loadConfigFile(opts.config);
+  } catch (err) {
+    log(
+      err instanceof ConfigError
+        ? err.message
+        : `cannot read config ${opts.config}: ${String(err)}`,
+    );
+    return EXIT_CONFIG;
+  }
+  const sessionId = randomUUID();
+  const audits: AuditLogger[] = [];
+  const closeAll = (): void => {
+    for (const a of audits) a.close();
+  };
+  const own = openAudit(
+    opts,
+    { spec: { commandLine: '' }, config, serverName: 'mcp-firewall' },
+    sessionId,
+  );
+  if (typeof own === 'number') return own;
+  audits.push(own);
+
+  const detector = openDetectorClient(config);
+  const children: ReturnType<typeof spawnUpstream>[] = [];
+  const members: { name: string; input: PassThrough; output: PassThrough }[] = [];
+  const failed = new Set<string>();
+  for (const [name, server] of Object.entries(config.servers)) {
+    const r: Resolved = { spec: specFor(server), config, serverName: name };
+    const audit = openAudit(opts, r, sessionId);
+    if (typeof audit === 'number') {
+      closeAll();
+      return audit;
+    }
+    audits.push(audit);
+    const pins = openPins(opts, r);
+    if (typeof pins === 'number') {
+      closeAll();
+      return pins;
+    }
+    const detection = openInspector(r, detector);
+    const child = spawnUpstream(r.spec);
+    child.once('error', (err) => {
+      failed.add(name);
+      log(`cannot start server "${name}": ${err.message}`);
+    });
+    children.push(child);
+    const toSession = new PassThrough();
+    const fromSession = new PassThrough();
+    new ProxySession({
+      client: { input: toSession, output: fromSession },
+      upstream: { input: child.stdout, output: child.stdin },
+      log: (m) => {
+        log(`${name}: ${m}`);
+      },
+      server: name,
+      ...(pins === undefined ? {} : { pins }),
+      ...(detection === undefined ? {} : { inspector: detection.inspector }),
+      policy: buildPolicy(r),
+      onEvent: (event) => {
+        audit.record(event);
+      },
+    }).start();
+    members.push({ name, input: fromSession, output: toSession });
+  }
+  log(`aggregating ${String(members.length)} server(s): ${members.map((m) => m.name).join(', ')}`);
+
+  const aggregator = new Aggregator({
+    client: { input: process.stdin, output: process.stdout },
+    members,
+    shadowing: config.aggregator.shadowing,
+    log,
+    onEvent: (event) => {
+      own.record(event);
+    },
+    endClientOutput: false,
+  });
+  const { clientDone, membersDone } = aggregator.start();
+  const stopAll = (graceMs?: number): Promise<unknown> =>
+    Promise.all(children.map((c) => stopUpstream(c, graceMs === undefined ? {} : { graceMs })));
+  void clientDone.then(() => stopAll());
+  const onSignal = (): void => {
+    void stopAll(0);
+  };
+  process.once('SIGINT', onSignal);
+  process.once('SIGTERM', onSignal);
+
+  await Promise.all([membersDone, ...children.map((c) => exited(c).catch(() => undefined))]);
+  await aggregator.flush();
+  detector.close();
+  closeAll();
+  return failed.size === members.length ? EXIT_UPSTREAM : EXIT_OK;
+}
+
+async function runProxy(opts: ProxyOptions): Promise<number> {
+  if (opts.aggregate === true) return runAggregate(opts);
+  const resolved = await resolveUpstream(opts);
+  if (typeof resolved === 'number') return resolved;
+  const audit = openAudit(opts, resolved);
+  if (typeof audit === 'number') return audit;
+  const pins = openPins(opts, resolved);
+  if (typeof pins === 'number') return pins;
+
+  const policy = buildPolicy(resolved);
   const detection = openInspector(resolved);
 
   const child = spawnUpstream(resolved.spec);
@@ -223,10 +356,7 @@ async function runProxy(opts: ProxyOptions): Promise<number> {
     server: resolved.serverName,
     ...(pins === undefined ? {} : { pins }),
     ...(detection === undefined ? {} : { inspector: detection.inspector }),
-    policy: (call) => {
-      const decision = decide(call, policy, env);
-      return limiter === undefined ? decision : limiter.apply(call, decision);
-    },
+    policy,
     onEvent: (event) => {
       audit.record(event);
     },
@@ -270,6 +400,10 @@ export function buildProgram(setExitCode: (code: number) => void): Command {
     .option('-s, --server <name>', 'server from the config to proxy')
     .option('-u, --upstream <command>', 'upstream MCP server command line (overrides the config)')
     .option('--audit-db <path>', 'audit database (overrides audit.db in the config)')
+    .option(
+      '-a, --aggregate',
+      'proxy every server in the config behind one endpoint (tools named server__tool)',
+    )
     .action(async (opts: ProxyOptions) => {
       setExitCode(await runProxy(opts));
     });

@@ -97,6 +97,77 @@ describe('mcp-firewall CLI (real processes over stdio)', { timeout: 30_000 }, ()
     expect(p.stderr()).toMatch(/audit only/);
   });
 
+  it('--aggregate: two servers behind one endpoint, each with its own policy and audit', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mcpfw-e2e-agg-'));
+    const config = join(dir, 'mcp-firewall.yaml');
+    const server = (name: string, action: string): string[] => [
+      `  ${name}:`,
+      `    command: ${quote(process.execPath)}`,
+      `    args: ["--import", "tsx", ${quote(FAKE)}]`,
+      '    tools:',
+      `      echo: { action: ${action} }`,
+    ];
+    writeFileSync(
+      config,
+      [
+        'version: 1',
+        `detector:\n  url: ${detector.url}`,
+        'audit: { db: ./audit.db }',
+        'pinning: { mode: off }',
+        'servers:',
+        ...server('alpha', 'allow'),
+        ...server('beta', 'deny'),
+      ].join('\n'),
+    );
+    const p = runCli(['--config', config, '--aggregate']);
+    p.send(initialize);
+    expect((await p.out.next(20_000)).result).toMatchObject({
+      serverInfo: { name: 'mcp-firewall' },
+    });
+    p.send({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
+    const tools = ((await p.out.next(10_000)).result as { tools: { name: string }[] }).tools;
+    expect(tools.map((t) => t.name).sort()).toEqual(['alpha__echo', 'beta__echo']);
+
+    p.send({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: { name: 'alpha__echo', arguments: { text: 'hi' } },
+    });
+    expect(await p.out.next(10_000)).toMatchObject({
+      id: 2,
+      result: { content: [{ type: 'text', text: 'hi' }] },
+    });
+    // beta's own policy denies echo: its session answers, the upstream never sees the call.
+    p.send({
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: { name: 'beta__echo', arguments: { text: 'no' } },
+    });
+    expect(await p.out.next(10_000)).toMatchObject({ id: 3, result: { isError: true } });
+
+    p.child.stdin.end();
+    expect(await p.exit).toBe(0);
+    const db = new Database(join(dir, 'audit.db'), { readonly: true });
+    const rows = db
+      .prepare(
+        "SELECT server, decision FROM events WHERE method = 'tools/call' AND direction = 'client_to_server'",
+      )
+      .all() as { server: string; decision: string }[];
+    const sessions = db.prepare('SELECT COUNT(DISTINCT session_id) AS n FROM events').get() as {
+      n: number;
+    };
+    db.close();
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        { server: 'alpha', decision: 'forwarded' },
+        { server: 'beta', decision: 'blocked' },
+      ]),
+    );
+    expect(sessions.n).toBe(1);
+  });
+
   it('spawns the server from the config file', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'mcpfw-e2e-'));
     const config = join(dir, 'mcp-firewall.yaml');

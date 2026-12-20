@@ -23,6 +23,11 @@ pinning:
   mode: alert                       # off | alert | block
   store: ./data/audit.db
 
+# Aggregator mode (mcp-firewall --aggregate): every server below behind one endpoint, tools named
+# server__tool. A tool whose definition tries to steer another server's tools is "shadowing".
+aggregator:
+  shadowing: block                  # off | alert | block (withhold the tool, deny calls)
+
 servers:
   filesystem:
     command: npx

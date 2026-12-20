@@ -142,8 +142,15 @@ export const ServerConfigSchema = z.strictObject({
   tools: z.record(z.string().min(1), ToolPolicySchema).default({}),
 });
 
+/** Aggregator mode (`mcp-firewall --aggregate`): every configured server behind one endpoint. */
+export const AggregatorConfigSchema = z.strictObject({
+  /** A tool whose definition tries to steer another server's tools. Block withholds it. */
+  shadowing: z.enum(['off', 'alert', 'block']).default('block'),
+});
+
 export const FirewallConfigSchema = z.strictObject({
   version: z.literal(1),
+  aggregator: AggregatorConfigSchema.prefault({}),
   detector: DetectorConfigSchema.prefault({}),
   audit: AuditConfigSchema.prefault({}),
   pinning: PinningConfigSchema.prefault({}),

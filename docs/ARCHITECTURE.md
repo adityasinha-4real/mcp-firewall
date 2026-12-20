@@ -27,7 +27,7 @@
 
 ## Proxy modes
 - **stdio wrapper (MVP):** the client config points at `mcp-firewall --upstream "npx @modelcontextprotocol/server-filesystem /tmp"`. The proxy spawns the upstream and pipes both ways.
-- **Aggregator (M4):** a single proxy fronts several upstreams and namespaces tools as `server__tool`. This lets us detect cross-server shadowing.
+- **Aggregator (M4, `--aggregate`):** a single proxy fronts every configured upstream and namespaces tools as `server__tool`. This lets us detect cross-server shadowing. Details are in [Aggregator mode](#aggregator-mode-m4).
 - **Streamable HTTP (M4):** for remote servers.
 
 ## Message handling
@@ -154,6 +154,32 @@ Possible actions on inbound content: `allow`, `annotate` (prefix content with a 
   - `MCPFW_ML=off` disables them. `on` makes missing models an error.
   - With `auto` (the default), missing models give a warning, and tiers 0 and 1 are served alone.
   - A model that fails to load never takes down tiers 0 and 1.
+
+### Aggregator mode (M4)
+`mcp-firewall --config mcp-firewall.yaml --aggregate` spawns every server in the config and serves them as one MCP server (`src/proxy/aggregator.ts`).
+- **One session per server.** Each upstream keeps its own `ProxySession`, so its policy, rate limits, pins, detector and audit rows work exactly as in single-server mode. All audit rows share one `session_id`. The aggregator talks to each session's client side over in-memory streams, and records its own decisions under server `mcp-firewall`.
+- **Merged handshakes.**
+  - `initialize`: the first server's `protocolVersion`, capabilities merged (keys from any server, booleans OR-ed), `serverInfo` of the firewall itself, and each server's `instructions` labelled `[server]`.
+  - `server/discover`: the versions every server supports.
+  - `ping` is answered by the aggregator.
+- **Merged listings.** `tools/list`, `prompts/list`, `resources/list` and `resources/templates/list` go to every server, and the aggregator follows each server's `nextCursor` itself. The client gets one complete list without a cursor.
+  - Tool and prompt names become `server__name`. `__` is not allowed in server names, which the config schema enforces.
+  - Resources keep their URIs. The aggregator remembers which server listed each URI and template.
+- **Routing.**
+  - `tools/call`, `prompts/get` and `completion/complete` (`ref/prompt`) go to the server named by the prefix, with the bare name. The name is the only field of a request it rewrites, and the JSON-RPC id is kept.
+  - `resources/read`, `resources/subscribe` and `resources/unsubscribe` go to the server that listed the URI, or whose template matches it.
+  - An unknown prefix gets `-32602`, an unknown URI `-32002`. A method it can't route (the tasks extension, for one) gets `-32601`.
+- **Notifications and subscriptions.**
+  - `subscriptions/listen` goes to every server under the client's id. Only the first `notifications/subscriptions/acknowledged` is passed on, every server's notifications are forwarded (they carry the client's id), and the result comes once every server has ended its stream.
+  - Client notifications (`initialized`, `roots/list_changed`, ...) go to every server. A cancel goes only to the server holding the request, or to every server for a fan-out, which then gets no response.
+- **Server-initiated requests** (sampling, elicitation, `roots/list`) get an id of the aggregator's own, so two servers' ids never collide. The client's answer is mapped back to the server's original id, and so is a server's cancel of its own request.
+- **Shadowing** (`src/proxy/shadowing.ts`, `aggregator.shadowing`, default `block`). A tool is flagged when its definition, including schema descriptions:
+  - names another server's tool (namespaced, quoted, or a bare identifier-like name such as `send_email`);
+  - refers to another server's tools;
+  - or tells the agent how to use other tools ("before calling any other tool…", "all other tools must…").
+  - In block mode the tool is replaced with a stub carrying a notice, and calls to it are blocked. Each server's own detector also scans the definition for poisoning.
+- **Failures.** When a server closes, its pending requests get `-32603`, and later fan-outs merge the servers still running. A fan-out that every server fails returns the first error. Batches are refused (`-32600`).
+- **Known gaps:** `instructions` are not scanned by the detector. Tasks are not routed.
 
 ## Detector API
 `POST /v1/scan`

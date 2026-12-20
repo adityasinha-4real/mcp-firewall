@@ -2,6 +2,20 @@
 
 Newest first. One entry per working session or loop iteration: what changed, what's verified, what's next.
 
+## 2026-12-21: M4 task 3 (part 1 of 2), aggregator mode and shadowing detection
+- `mcp-firewall --aggregate` serves every configured server as one endpoint (docs/ARCHITECTURE.md#aggregator-mode-m4). Each server keeps its own `ProxySession`, so its policy, pins, detection and audit are unchanged. The new `Aggregator` sits in front of the sessions:
+  - it merges handshakes (`initialize`, `server/discover`) and paged listings;
+  - it namespaces tools and prompts as `server__name`, and routes calls, prompts, completions and resources;
+  - it fans `subscriptions/listen` out to every server and acknowledges once;
+  - it remaps the ids of server-initiated requests.
+- Shadowing detection (`src/proxy/shadowing.ts`, pure, bounded regexes) flags a tool whose definition names another server's tools or instructs about other tools. With `aggregator.shadowing: block` (the default), the tool is withheld and calls to it are blocked.
+- Tests:
+  - shadowing: 16 (positives, hard negatives, a linear-time check);
+  - aggregator: 16, with in-process fake servers. They cover pagination, routing, id remapping, cancels, listen, shadowing in block and alert mode, a server closing, batches and unknown methods;
+  - an e2e test through the real CLI: two servers, per-server policy, one audit session.
+- Proxy suite: 318 passed.
+- Next: the Streamable HTTP transport (part 2), then tick the roadmap item.
+
 ## 2026-12-20: M4 task 2, score calibration
 - Tier 3 scores are calibrated with temperature scaling plus a bias. The fit uses out-of-fold dev scores only, in `training/train_classifier.py`, and the result is stored in the manifest and applied by `MlTiers`.
 - Fitted values: T = 2.89, b = 0.11. On out-of-fold dev, ECE goes from 0.140 to 0.031 and log loss from 0.694 to 0.475.
