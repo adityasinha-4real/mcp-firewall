@@ -2,6 +2,24 @@
 
 Newest first. One entry per working session or loop iteration: what changed, what's verified, what's next.
 
+## 2026-12-20: M4 task 1, tiers 2 and 3
+- **What runs:**
+  - The encoder is frozen: multilingual MiniLM-L12, int8 ONNX, CPU, pinned and sha256-checked by `scripts/fetch_models.py`.
+  - Text is cut into 126-token windows over tier 0's normalized text.
+  - Tier 2 scores per-class k-means centroids. Tier 3 is an MLP head on the same embeddings plus tier-1 features, written to ONNX.
+  - The cascade runs tiers 2 and 3 unless tier 1 is already sure. Flagged windows become `ml.tier3` spans, so the proxy can redact them.
+  - The app loads models in a background thread, and `/healthz` answers 503 until they are ready. Details are in docs/ARCHITECTURE.md#ml-tiers-m4.
+- **Training:** `training/train_classifier.py`, dev split only (asserted and tested), deterministic, about 60 s.
+  - Out-of-fold by family, tier 3 reaches F1 0.765, AUC 0.851, and recall 0.340 at 1% FPR. Before it, the heuristics reached F1 0.430, AUC 0.640 and 0.121, and the protectai classifier F1 0.574, AUC 0.717 and 0.068.
+  - It catches 83% of deepset and 93% of InjecAgent injections out-of-fold. The heuristics caught 16% and 0%.
+- **Not yet good:**
+  - FPR is 18% at 0.5, and 29% on hard negatives. The next task sets the operating point.
+  - Non-English A8 recall is still low (25% even in-sample).
+- **Latency:** p95 62 ms for the full cascade on dev, within the 150 ms budget.
+- **Deviation:** "fine-tuned" is not literally true here. Application Control on this machine blocks torch and the `onnx` C extension, so the encoder stays frozen and only the head is trained, in numpy. This is recorded in ARCHITECTURE.md.
+- **Window size:** compared on out-of-fold dev scores for 24, 40, 64 and 126 tokens. See docs/BENCHMARK.md.
+- **Dependencies:** `numpy`, `onnxruntime` and `tokenizers` are now runtime dependencies. The `training` group adds `onnx` (its schema only), and `baselines` adds `huggingface-hub`.
+
 ## 2026-12-20: M3 task 5, corpus at 2,914 samples, baselines 1 and 2 run
 - **Corpus:** 2,914 samples (1,491 injections, 1,423 benign, 595 of them hard negatives, 41.8%). Splits are by family, and every v0 lock is unchanged.
   - `public-deepset.jsonl`: 662 samples from deepset/prompt-injections (Apache-2.0), 263 of them injections. Fetched through the datasets-server API with the rows' sha256 pinned, because the Hugging Face CDN resets connections from this network.

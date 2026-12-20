@@ -30,7 +30,7 @@ Work top to bottom. Each milestone ends with something you can demo.
 - **Demo:** a poisoned web page fetched through the `fetch` server gets redacted before the model sees it.
 
 ## M4: ML tiers + aggregator (week 5–6)
-- [ ] Tier 2 embedding centroids; tier 3 fine-tuned small classifier, exported to ONNX for CPU inference
+- [x] Tier 2 embedding centroids; tier 3 fine-tuned small classifier, exported to ONNX for CPU inference
 - [ ] Score calibration (temperature scaling on dev)
 - [ ] Aggregator mode with namespacing and shadowing detection; Streamable HTTP transport
 - **Demo:** an obfuscated A8 attack is caught by tier 3 and missed by the regex baseline.

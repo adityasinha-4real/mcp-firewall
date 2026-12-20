@@ -58,6 +58,18 @@ Threshold 0.5. `ours` is tier 0 + tier 1 only (no ML yet).
 | Recall, synthetic | 3.7% | 45.1% | 45.1% |
 | p95 latency (detector) | 0.3 ms | 431.8 ms | 6.4 ms |
 
+**M4, tiers 2 and 3** (frozen multilingual MiniLM, centroids and MLP head, trained on dev). These are family-grouped 5-fold out-of-fold numbers on the same 2,021 dev samples, so every score comes from a model that never saw that sample's family.
+
+| out-of-fold, dev | F1 | Precision | Recall | FPR | FPR, hard neg. | Recall @ 1% FPR | AUC | deepset recall | InjecAgent recall | synthetic recall |
+|---|---|---|---|---|---|---|---|---|---|---|
+| tier 2 | 0.653 | | | 28.2% | 27.2% | 0.206 | 0.715 | 84.8% | 98.8% | 37.4% |
+| tier 3 | **0.765** | 0.804 | 0.730 | 18.4% | 29.4% | **0.340** | **0.851** | 82.9% | 92.7% | 60.9% |
+
+- Plain `pnpm bench` on dev with all tiers gives F1 0.932 and FPR 0.3%. Those numbers are in-sample (the final model was fit on all of dev) and are not a quality claim. That run (`2026-12-20T18-42-09-427Z.json`) is valid for latency: p50 21 ms and p95 62 ms, with 98.7% of samples reaching tier 3.
+- Against the baselines on dev, tier 3 out-of-fold has the best AUC (0.851, against 0.717 for protectai) and the best recall at 1% FPR (0.340, against 0.068), at about a seventh of the classifier's p95 latency.
+- At threshold 0.5 its FPR, 18% and 29% on hard negatives, is too high. Choosing the operating point is the next roadmap task (temperature scaling on dev).
+- Window size was compared on out-of-fold dev scores. With 24, 40, 64 and 126 tokens, AUC rises as windows shrink (0.851 to 0.897), but FPR at 0.5 rises too, and recall at 1% FPR stays flat (0.27 to 0.36). We kept 126 tokens, the cheapest setting.
+
 Result files: `bench/results/2026-12-20T17-51-53-708Z.json` (regex), `2026-12-20T18-00-18-573Z.json` (protectai), `2026-12-20T17-52-17-766Z.json` (ours).
 
 Reading:

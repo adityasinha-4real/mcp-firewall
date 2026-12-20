@@ -31,6 +31,18 @@ class Model:
 
 
 REGISTRY: dict[str, Model] = {
+    # Tiers 2 and 3: the shared sentence encoder (multilingual, 384 dims, int8). Apache-2.0.
+    "paraphrase-multilingual-minilm-l12-v2": Model(
+        repo="sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+        revision="e8f8c211226b894fcb81acc59f3b34ba3efd5f42",
+        files=(
+            "onnx/model_quint8_avx2.onnx",
+            "tokenizer.json",
+            "1_Pooling/config.json",
+            "README.md",
+        ),
+        license="Apache-2.0",
+    ),
     # Baseline 2 (docs/BENCHMARK.md#baselines-to-beat). Apache-2.0.
     "protectai-deberta-v3-base-prompt-injection-v2": Model(
         repo="protectai/deberta-v3-base-prompt-injection-v2",

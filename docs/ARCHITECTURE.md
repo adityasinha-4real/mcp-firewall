@@ -20,9 +20,9 @@
  detector (Python, FastAPI, localhost:8787)
    tier 0: normalization (unicode NFKC, zero-width strip, homoglyph map, base64/rot13 decode, HTML/markdown -> text)
    tier 1: heuristics (regex + structural rules)      ~1 ms
-   tier 2: embedding similarity to attack centroids   ~10 ms
-   tier 3: classifier (DeBERTa-small fine-tuned)       ~40-80 ms CPU
-   cascade: escalate to the next tier only when the current score is uncertain
+   tier 2: embedding similarity to attack centroids   ~10-25 ms per 128-token window
+   tier 3: MLP head on tier-2 embeddings (ONNX)        <1 ms on top of tier 2
+   cascade: tiers 2-3 run unless tier 1 is already sure (score >= 0.95)
 ```
 
 ## Proxy modes
@@ -133,6 +133,24 @@ Possible actions on inbound content: `allow`, `annotate` (prefix content with a 
   - The `message` of an error response isn't scanned.
   - Notifications aren't scanned.
   - Base64 `blob` resources aren't decoded, even when their MIME type is text.
+
+### ML tiers (M4)
+- **Encoder.** [sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2](https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2) at revision `e8f8c211`, Apache-2.0. It is the int8 AVX2 ONNX build, frozen. The model is multilingual on purpose, since non-English injections are the heuristics' biggest blind spot.
+  - The encoder reads tier 0's normalized main view, so decoded base64, homoglyph and zero-width tricks are visible to it.
+  - Text is cut into windows of 126 tokens with a stride of 96, at most 96 windows. Each window's character range is mapped back to the original text.
+- **Tier 2.** Spherical k-means centroids per attack class: up to 8 per class, plus 24 for benign text. A window scores `sigmoid(a * (best attack cosine - best benign cosine) + b)`. The sample's score is the max over its windows.
+- **Tier 3.** An MLP (388 → 64 → 1) over the window embedding, the two centroid cosines, tier 1's score for the whole text, and the strongest tier-1 match inside the window.
+  - It reuses tier 2's embeddings, so it costs almost nothing extra.
+  - Its score replaces the tier-1 score, which it already reads as a feature.
+  - Windows it flags at 0.5 or above become spans (`ml.tier3`) wherever tier 1 found nothing, so redaction covers them.
+- **Training.** `uv run --group training python -m training.train_classifier` trains on the dev split only, and asserts that.
+  - Window labels: 1 when injection spans cover at least 30% of the window, 0 when they miss it, and grazing windows are left out.
+  - The script reports family-grouped 5-fold out-of-fold metrics, which are the honest dev estimate. It then fits on all of dev and writes `models/mcpfw-ml-v1/` (`centroids.npz`, `head.onnx`, `manifest.json`).
+- **Deviation from the plan.** The plan was a fine-tuned DeBERTa-small. On the development machine, Application Control blocks torch's native library, and the `onnx` package's C extension. So the encoder stays frozen and the head is trained in numpy. `training/export_onnx.py` writes the ONNX file from the protobuf schema alone. Fine-tuning the encoder remains a possible later improvement on a machine where torch loads.
+- **Loading.** The app loads both tiers once, in a background thread. `/healthz` answers 503 `starting` until they are ready, and then lists `[0, 1, 2, 3]`.
+  - `MCPFW_ML=off` disables them. `on` makes missing models an error.
+  - With `auto` (the default), missing models give a warning, and tiers 0 and 1 are served alone.
+  - A model that fails to load never takes down tiers 0 and 1.
 
 ## Detector API
 `POST /v1/scan`

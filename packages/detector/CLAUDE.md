@@ -27,4 +27,4 @@ tests/
 - Keep model artifacts out of git. They go in `models/` (gitignored), fetched by `scripts/fetch_models.py`.
 
 ## Commands
-`uv sync` · `uv run pytest` · `uv run ruff check . && uv run mypy detector` · `uv run uvicorn detector.app:app --port 8787 --reload`
+`uv run --group baselines python scripts/fetch_models.py` · `uv run --group training python -m training.train_classifier` (dev only) · `uv sync` · `uv run pytest` · `uv run ruff check . && uv run mypy detector` · `uv run uvicorn detector.app:app --port 8787 --reload`
