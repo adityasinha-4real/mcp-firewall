@@ -8,9 +8,9 @@ Work top to bottom. Each milestone ends with something you can demo.
 - [x] `mcp-firewall.yaml` loader with a zod schema (see `policies/example.yaml`)
 
 ## M1: Transparent stdio proxy (week 1)
-- [ ] Spawn the upstream, pipe JSON-RPC both ways, validate with zod, preserve ids, forward notifications and cancellation
-- [ ] Audit logger to SQLite with a secret redactor (AWS keys, GitHub tokens, JWTs, private keys, `.env` lines)
-- [ ] Integration test: Claude Code → firewall → `@modelcontextprotocol/server-filesystem` works unchanged
+- [x] Spawn the upstream, pipe JSON-RPC both ways, validate with zod, preserve ids, forward notifications and cancellation
+- [x] Audit logger to SQLite with a secret redactor (AWS keys, GitHub tokens, JWTs, private keys, `.env` lines)
+- [x] Integration test: Claude Code → firewall → `@modelcontextprotocol/server-filesystem` works unchanged
 - **Demo:** Claude Code uses a filesystem server through the proxy, and every call shows up in SQLite.
 
 ## M2: Policy engine (week 2)
@@ -26,6 +26,7 @@ Work top to bottom. Each milestone ends with something you can demo.
 - [ ] Tier 0 normalization and tier 1 heuristics, with a cascade API that respects `deadline_ms`
 - [ ] Proxy detector client with keep-alive, an LRU cache, fail-closed behaviour, and annotate/redact/block actions
 - [ ] Scale the corpus to about 3,000 samples, then run baselines 1 and 2
+- [ ] [HUMAN] Write at least 100 handwritten corpus samples (docs/BENCHMARK.md)
 - **Demo:** a poisoned web page fetched through the `fetch` server gets redacted before the model sees it.
 
 ## M4: ML tiers + aggregator (week 5–6)
@@ -40,6 +41,7 @@ Work top to bottom. Each milestone ends with something you can demo.
 - [ ] Final `test` split run
 
 ## M6: Ship (week 8)
-- [ ] README with a GIF, install instructions for one command, and the benchmark table
+- [ ] README with install instructions for one command, and the benchmark table
+- [ ] [HUMAN] Record the demo GIF for the README
 - [ ] Technical write-up/blog: threat model, design, results, failure cases (be honest about misses)
-- [ ] Publish to npm as `mcp-firewall`, and the detector as a Docker image
+- [ ] [HUMAN] Publish to npm as `mcp-firewall`, and the detector as a Docker image

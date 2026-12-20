@@ -23,6 +23,27 @@
 }
 ```
 
+## Try it now (pre-release)
+Nothing is published yet, so run the proxy from a clone. It doesn't enforce policy yet (that arrives in M2), but it already proxies stdio transparently and logs every message, with secrets redacted, to SQLite.
+
+```bash
+pnpm install && pnpm -F proxy build
+cp policies/example.yaml mcp-firewall.yaml   # then edit the servers you need
+node packages/proxy/dist/cli.js check --config mcp-firewall.yaml
+```
+
+Point your MCP client at the firewall instead of the server, for example in an `--mcp-config` file for Claude Code:
+
+```json
+{ "mcpServers": { "filesystem": {
+  "command": "node",
+  "args": ["/path/to/mcp-firewall/packages/proxy/dist/cli.js",
+           "--config", "/path/to/mcp-firewall.yaml", "--server", "filesystem"]
+} } }
+```
+
+Every message is written to the `audit.db` set in the config, resolved relative to the config file. `--upstream "<command>"` proxies any server command directly.
+
 ## Benchmark
 _Results table goes here after M5 (test split, with baselines)._
 

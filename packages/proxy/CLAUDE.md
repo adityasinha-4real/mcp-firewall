@@ -10,6 +10,8 @@ src/
   transport/http.ts      # (M4) Streamable HTTP
   protocol/schemas.ts    # zod schemas for JSON-RPC + MCP messages we inspect
   protocol/router.ts     # id tracking: map request id -> method so we know what a response is
+  proxy/session.ts       # pumps both directions: validate, track, forward original bytes
+  upstream/spawn.ts      # spawn the upstream (cross-spawn / shell for --upstream), spec shutdown
   policy/engine.ts       # pure function: (call, policy, state) -> Decision
   policy/pins.ts         # canonical JSON + sha256 tool pinning
   detector/client.ts     # HTTP client, LRU cache, deadline, fail-closed

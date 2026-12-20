@@ -1,8 +1,14 @@
 #!/usr/bin/env node
+import { randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Command, CommanderError } from 'commander';
+import { AuditLogger } from './audit/logger.js';
 import { ConfigError, loadConfigFile } from './config/load.js';
+import type { FirewallConfig } from './config/schema.js';
+import { ProxySession } from './proxy/session.js';
+import { exited, spawnUpstream, stopUpstream, type UpstreamSpec } from './upstream/spawn.js';
 
 /**
  * CLI entry point. stdout is reserved for the MCP protocol, so every human-facing message,
@@ -11,7 +17,8 @@ import { ConfigError, loadConfigFile } from './config/load.js';
 
 export const EXIT_OK = 0;
 export const EXIT_CONFIG = 2;
-export const EXIT_NOT_IMPLEMENTED = 3;
+export const EXIT_UPSTREAM = 4;
+export const EXIT_AUDIT = 5;
 
 const log = (msg: string): void => {
   console.error(`[mcp-firewall] ${msg}`);
@@ -29,6 +36,131 @@ async function checkConfig(path: string): Promise<number> {
   }
 }
 
+interface ProxyOptions {
+  config: string;
+  server?: string;
+  upstream?: string;
+  auditDb?: string;
+}
+
+interface Resolved {
+  spec: UpstreamSpec;
+  config: FirewallConfig | undefined;
+  serverName: string;
+}
+
+/** Decide what to spawn. Returns an exit code on a config problem. */
+async function resolveUpstream(opts: ProxyOptions): Promise<Resolved | number> {
+  let config: FirewallConfig | undefined;
+  try {
+    config = await loadConfigFile(opts.config);
+  } catch (err) {
+    const missing = err instanceof Error && 'code' in err && err.code === 'ENOENT';
+    if (!(missing && opts.upstream !== undefined)) {
+      log(
+        err instanceof ConfigError
+          ? err.message
+          : `cannot read config ${opts.config}: ${String(err)}`,
+      );
+      return EXIT_CONFIG;
+    }
+    // M1: no policy is enforced yet, so --upstream may run without a config file.
+    log(`no config at ${opts.config}; proxying --upstream with no policy (audit only)`);
+  }
+
+  const names = config === undefined ? [] : Object.keys(config.servers);
+  const name = opts.server ?? (names.length === 1 ? names[0] : undefined);
+  const server = name === undefined ? undefined : config?.servers[name];
+
+  if (opts.upstream !== undefined) {
+    const spec: UpstreamSpec =
+      server?.env === undefined
+        ? { commandLine: opts.upstream }
+        : { commandLine: opts.upstream, env: server.env };
+    return { spec, config, serverName: name ?? 'upstream' };
+  }
+  if (server === undefined) {
+    log(
+      name === undefined
+        ? `pick a server with --server (configured: ${names.join(', ')})`
+        : `server "${name}" is not in ${opts.config} (configured: ${names.join(', ')})`,
+    );
+    return EXIT_CONFIG;
+  }
+  const spec: UpstreamSpec =
+    server.env === undefined
+      ? { command: server.command, args: server.args }
+      : { command: server.command, args: server.args, env: server.env };
+  return { spec, config, serverName: name ?? 'upstream' };
+}
+
+/** `audit.db` is relative to the config file: MCP clients start us from arbitrary directories. */
+function openAudit(opts: ProxyOptions, r: Resolved): AuditLogger | number {
+  const path =
+    opts.auditDb !== undefined
+      ? resolve(opts.auditDb)
+      : r.config !== undefined
+        ? resolve(dirname(resolve(opts.config)), r.config.audit.db)
+        : resolve('data', 'audit.db');
+  try {
+    return AuditLogger.open({
+      path,
+      sessionId: randomUUID(),
+      server: r.serverName,
+      logPayloads: r.config?.audit.log_payloads ?? 'redacted',
+      log,
+    });
+  } catch (err) {
+    // The audit trail is a core guarantee: don't proxy without it.
+    log(`cannot open the audit log at ${path}: ${String(err)}`);
+    return EXIT_AUDIT;
+  }
+}
+
+async function runProxy(opts: ProxyOptions): Promise<number> {
+  const resolved = await resolveUpstream(opts);
+  if (typeof resolved === 'number') return resolved;
+  const audit = openAudit(opts, resolved);
+  if (typeof audit === 'number') return audit;
+
+  const child = spawnUpstream(resolved.spec);
+  const spawnFailed = new Promise<number>((resolve) => {
+    child.once('error', (err) => {
+      log(`cannot start upstream: ${err.message}`);
+      resolve(EXIT_UPSTREAM);
+    });
+  });
+
+  const session = new ProxySession({
+    client: { input: process.stdin, output: process.stdout },
+    upstream: { input: child.stdout, output: child.stdin },
+    log,
+    onEvent: (event) => {
+      audit.record(event);
+    },
+    endClientOutput: false,
+  });
+  const { clientDone, serverDone } = session.start();
+
+  // Client went away: run the shutdown sequence on the upstream.
+  void clientDone.then(() => stopUpstream(child));
+  const onSignal = (): void => {
+    void stopUpstream(child, { graceMs: 0 });
+  };
+  process.once('SIGINT', onSignal);
+  process.once('SIGTERM', onSignal);
+
+  const outcome = await Promise.race([
+    spawnFailed,
+    Promise.all([serverDone, exited(child)]).then(([, exit]) => exit),
+  ]);
+  await session.flush();
+  audit.close();
+  if (typeof outcome === 'number') return outcome;
+  if (outcome.code !== 0 && outcome.code !== null) log(`upstream exited with code ${outcome.code}`);
+  return outcome.code ?? (outcome.signal === null ? EXIT_OK : EXIT_UPSTREAM);
+}
+
 export function buildProgram(setExitCode: (code: number) => void): Command {
   const program = new Command()
     .name('mcp-firewall')
@@ -43,15 +175,10 @@ export function buildProgram(setExitCode: (code: number) => void): Command {
   program
     .option('-c, --config <path>', 'policy file', './mcp-firewall.yaml')
     .option('-s, --server <name>', 'server from the config to proxy')
-    .option('-u, --upstream <command>', 'upstream MCP server command (overrides the config)')
-    .action(async (opts: { config: string }) => {
-      const code = await checkConfig(opts.config);
-      if (code !== EXIT_OK) {
-        setExitCode(code);
-        return;
-      }
-      log('the stdio proxy is not implemented yet (milestone M1)');
-      setExitCode(EXIT_NOT_IMPLEMENTED);
+    .option('-u, --upstream <command>', 'upstream MCP server command line (overrides the config)')
+    .option('--audit-db <path>', 'audit database (overrides audit.db in the config)')
+    .action(async (opts: ProxyOptions) => {
+      setExitCode(await runProxy(opts));
     });
 
   program
@@ -94,5 +221,6 @@ function isEntryPoint(): boolean {
 }
 
 if (isEntryPoint()) {
-  process.exitCode = await main(process.argv.slice(2));
+  // Exit explicitly: an open stdin would otherwise keep the process alive after the upstream exits.
+  process.exit(await main(process.argv.slice(2)));
 }

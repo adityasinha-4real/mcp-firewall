@@ -40,6 +40,15 @@
 | server→client | `prompts/get` result | detector |
 | any | notifications, ping, cancel, progress | pass through, logged |
 
+### Wire handling (stdio, implemented in M1)
+- **Both protocol revisions.** The proxy never interprets the handshake. A 2025-11-25 `initialize` exchange and the stateless 2026-07-28 style (version and capabilities in each request's `_meta`) both pass through unchanged.
+  - Claude Code 2.1.353 already uses 2026-07-28: it sends `server/discover` and `subscriptions/listen` and never `initialize`. Policy, pinning and detection must not depend on seeing a handshake.
+  - `test/fixtures/claude-code-2026-07-28.jsonl` records this flow, and an integration test replays it.
+- **Original bytes are forwarded.** A valid line is forwarded exactly as received and is never re-serialized, so ids, field order and unknown fields are preserved. A redaction or block (M3) is the only case where the proxy writes its own message for a forwarded one.
+- **Fail closed on invalid lines.** A line that doesn't validate as JSON-RPC is not forwarded. From the client it gets a `-32700`/`-32600` error. From the upstream it is dropped and logged by length and reason only, never content. If its id matches a pending client request, the client gets a `-32603` so it doesn't hang. Legacy batches pass only if every element is valid.
+- **Ids are tracked in both directions.** `protocol/router.ts` keeps separate maps for client-sent and server-sent requests (both sides may use id 1 at once), links `notifications/progress` by token, and marks requests hit by `notifications/cancelled`. A late response to a cancelled request is still forwarded.
+- **Shutdown follows the spec.** When the client closes stdin, the proxy closes the upstream's stdin, waits, then sends SIGTERM and then SIGKILL (`taskkill /T` on Windows). When the upstream exits, the proxy exits with its code.
+
 Possible actions on inbound content: `allow`, `annotate` (prefix content with a warning block the model sees), `redact` (replace flagged spans), `block` (return `isError: true` with a reason). Which action applies depends on score thresholds set in the policy.
 
 ## Detector API
@@ -69,10 +78,16 @@ Response:
 Contract rules: `score` is calibrated to [0,1], `spans` offsets refer to the concatenated normalized text plus a mapping back to the original, and the detector must respect `deadline_ms` by returning the best result so far with `tier_reached`.
 
 ## Storage
-SQLite at `data/audit.db` with three tables:
-- `events`: id, ts, session_id, direction, server, method, tool, redacted payload, decision, latency.
-- `detections`: event_id, score, label, categories, spans.
-- `pins`: server, tool, sha256 of the canonical definition, first_seen, approved_by.
+SQLite in WAL mode (`PRAGMA user_version` = schema version, currently 1). The path is `audit.db` from the policy, resolved relative to the policy file, because MCP clients start the proxy from arbitrary working directories. `--audit-db` overrides it. If the database can't be opened, the proxy refuses to start.
+
+- `events`: one row per JSON-RPC message (a legacy batch gives several rows).
+  - Columns: `id`, `ts` (ms), `session_id` (one UUID per proxy run), `direction` (`client_to_server` | `server_to_client`), `server`, `kind` (`request` | `notification` | `result` | `error` | `invalid`), `rpc_id` (JSON-encoded, so `1` and `"1"` stay distinct), `method`, `tool`, `payload`, `redactions`, `decision`, `reason` and `latency_ms`.
+  - Responses and notifications inherit `method`, `tool` and `rpc_id` from the request they belong to, so a timeline can be joined without parsing payloads.
+  - `latency_ms` is the request→response round trip, not the proxy's added latency.
+- `detections`: event_id, score, label, categories, spans. Created now, filled in M3.
+- `pins`: server, tool, sha256 of the canonical definition, first_seen, approved_by. Created now, filled in M2.
+
+Payloads are always redacted (`audit/redact.ts`) before they are stored, whatever `log_payloads` says. `none` stores no payload, `redacted` also truncates strings over 16 KiB, and `full` skips the truncation. Redaction runs before truncation, so a cut never leaves half a secret. Rows are queued and written in one transaction per event-loop tick, off the forwarding path.
 
 The dashboard opens the database read-only.
 
