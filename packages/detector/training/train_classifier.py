@@ -297,6 +297,15 @@ def report(
         }
         for src in sorted({source_of(s) for s in samples})
     }
+    # Tool descriptions reach every session, so a detector that is fine overall can still be
+    # unusable on them: report each carrier kind separately.
+    by_kind = {
+        k: {
+            "recall": rate(y & np.array([s["kind"] == k for s in samples])),
+            "fpr": rate(~y & np.array([s["kind"] == k for s in samples])),
+        }
+        for k in sorted({str(s["kind"]) for s in samples})
+    }
     by_class = {
         c: rate(y & np.array([s["class"] == c for s in samples]))
         for c in sorted(
@@ -328,6 +337,7 @@ def report(
         "fpr": rate(~y),
         "fpr_hard_negative": rate(~y & hard),
         "by_source": by_source,
+        "by_kind": by_kind,
         "by_class": by_class,
     }
 

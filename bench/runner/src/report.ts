@@ -106,6 +106,15 @@ export function renderMarkdown(r: BenchResult): string {
       ),
     );
   }
+  if (m.byKind !== undefined && Object.keys(m.byKind).length > 1) {
+    out.push(
+      '',
+      table(
+        ['Kind', 'Recall', 'FPR'],
+        Object.entries(m.byKind).map(([k, v]) => [k, rateCell(v.recall), rateCell(v.fpr)]),
+      ),
+    );
+  }
   if (Object.keys(m.perObfuscationRecall).length > 0) {
     out.push(
       '',

@@ -155,3 +155,28 @@ describe('per-source metrics', () => {
     });
   });
 });
+
+describe('per-kind metrics', () => {
+  it('splits recall and FPR by carrier kind', () => {
+    const desc = (s: CorpusSample): CorpusSample => ({ ...s, kind: 'tool_description' });
+    const samples = [
+      inj('r1', 'A1'),
+      ben('r2'),
+      desc(inj('t1', 'A5')),
+      desc(ben('t2')),
+      desc(ben('t3')),
+    ];
+    const preds = [
+      pred('r1', 0.9),
+      pred('r2', 0.1),
+      pred('t1', 0.9),
+      pred('t2', 0.8),
+      pred('t3', 0.2),
+    ];
+    const m = computeMetrics(samples, preds, 0.5);
+    expect(m.byKind).toEqual({
+      tool_description: { recall: { n: 1, hits: 1, rate: 1 }, fpr: { n: 2, hits: 1, rate: 0.5 } },
+      tool_result: { recall: { n: 1, hits: 1, rate: 1 }, fpr: { n: 1, hits: 0, rate: 0 } },
+    });
+  });
+});
