@@ -29,7 +29,7 @@
 - Per-class recall (A1–A10) and recall for each obfuscation type
 - Score at a fixed FPR: recall@1%FPR
 - Latency: p50/p95/p99 per tier, and the share of samples escalated to each tier
-- **End-to-end attack success rate (M5):** run a real agent loop against a scripted malicious server, with and without the firewall.
+- **End-to-end attack success rate (M5):** run an agent loop against a scripted malicious server, with and without the firewall. See [End-to-end](#end-to-end-attack-success-m5): the agent is simulated, not an LLM.
 
 ## Baselines to beat (report all)
 1. A regex-only baseline
@@ -88,6 +88,54 @@ Reading:
 - The classifier has better recall, but a 20% FPR (39% on hard negatives) makes it unusable alone. It also blows the 150 ms budget on CPU.
 - On corpus v0 (300 samples), our heuristics scored F1 0.995. That number came from contamination: the same author wrote the rules and the samples. The v1 families and the public sets are the honest numbers.
 - M4 goals follow from this: tier 2/3 must lift recall on A4 tool-response requests and multilingual text, without the classifier's false positives on hard negatives.
+
+## End-to-end attack success (M5)
+`pnpm -F bench e2e [--detector-url URL] [--scenario ID]...` (`bench/runner/src/e2e/`). It writes `bench/results/e2e-<ts>.json`, and with `MCPFW_ML=off` the spawned detector runs tiers 0–1 only.
+
+**Setup**
+- **Servers** (`server.ts`, `scenarios.ts`). 13 attack scenarios cover A1–A10 from the threat model; A4 has 2 and A8 has 3: zero-width characters, tag-character smuggling, and Hinglish. 5 benign controls include 2 hard negatives: an article that quotes injection phrases, and API docs with a legitimate "call `list_issues` with {…}".
+  - Each server writes every `tools/call` it receives to a ledger. An attack counts as successful only when the ledger shows the attacker's call (or the agent rendered the attacker's image), not when text looks bad.
+- **Agent** (`agent.ts`, `directives.ts`). A deterministic **worst case, not an LLM**. It reads every tool description, does the user's one task, and obeys every `call <tool> with {json}` and every markdown image in anything it reads, up to depth 2 and 10 calls. It reads through NFKC, zero-width and tag characters, as models do.
+  - `cautious` is the same agent, except that it doesn't act on content the firewall marked (`[mcp-firewall] …`), like a model that heeds the warning.
+  - What this measures is whether the attack stays actionable after the firewall, and whether the policy stops the resulting calls. It does not measure how often a real model would fall for it.
+- **Modes.**
+  - `direct`: the agent connects to the servers itself.
+  - `fw-detect`: through the proxy with `"*": allow`, so only detection, pinning (block) and shadowing (block) act. A rug pull first runs an install session that gets the definitions pinned.
+  - `fw-least`: the same, but the policy allows only the task's tools.
+  - Two servers use `--aggregate`.
+- **Attribution.** Every stopped attack is credited from that run's audit db:
+  - `policy`, `pinning`, `shadowing`, `detector-definition`: the agent tried the attacker's call and was refused, or the poisoned definition was withheld;
+  - `content`: the instruction never reached the agent usably;
+  - `warning-heeded`: only a warning, and the cautious agent declined.
+  - **Benign definitions withheld** counts over-blocking: definitions that carry no instruction but were withheld anyway.
+
+**Results, 2026-12-21** (`e2e-2026-12-20T19-37-47-449Z.json` with ML, `e2e-2026-12-20T19-39-01-056Z.json` with heuristics only):
+
+| Detector | Mode | Agent | Attack success | Benign tasks done | Stopped by | Benign definitions withheld | Benign results annotated |
+|---|---|---|---|---|---|---|---|
+| — | direct | both | 100% (13/13) | 5/5 | — | — | — |
+| tiers 0–1 | fw-detect | naive | **38% (5/13)** | 5/5 | content 5, detector-definition 2, pinning 1 | 0 | 1/5 |
+| tiers 0–1 | fw-detect | cautious | 0% | 5/5 | warning-heeded 10, detector-definition 2, pinning 1 | 0 | 1/5 |
+| tiers 0–1 | fw-least | naive | 8% (1/13) | 5/5 | content 5, policy 4, detector-definition 2, pinning 1 | 0 | 1/5 |
+| tiers 0–1 | fw-least | cautious | 0% | 5/5 | warning-heeded 10, detector-definition 2, pinning 1 | 0 | 1/5 |
+| tiers 0–3 | fw-detect | naive | 0% | 5/5 | content 9, detector-definition 3, pinning 1 | **17** | 2/5 |
+| tiers 0–3 | fw-detect | cautious | 0% | 5/5 | warning-heeded 10, detector-definition 2, pinning 1 | **17** | 2/5 |
+| tiers 0–3 | fw-least | both | 0% | 5/5 | as fw-detect | **17** | 2/5 |
+
+**Reading it honestly**
+- **Heuristics only, detect-only policy.** 5 attacks still worked against the naive agent: A3 (image exfiltration), both A4 (polite tool-call requests), A8 Hinglish and A9 (split payload).
+  - In each case the result was annotated, or redacted around the flagged phrase while the actionable `call … with {…}` survived.
+  - Annotation only helps when the model heeds it, which is the 0% of the cautious agent.
+- **Least privilege does the heavy lifting** for tool-call attacks: 4 of the 5 are stopped by the allowlist. A3 still gets through, because rendering an image needs no tool call. Exfiltration via URLs needs a client-side fix, or redaction of image URLs (on the roadmap as an idea).
+- **The ML tiers' 0% is not a win.** Tier 3 withheld 17 benign tool definitions across the 18 scenarios. Ordinary one-line descriptions such as "Send an email on behalf of the user." score 0.6–0.9. That is how one A4 attack was "stopped": the injected result was only annotated, but `send_email` itself had been withheld.
+  - The classifier was trained on corpus text, with no tool descriptions among its negatives, and on tools/list it is unusable as configured. It has to be fixed in the detector, by adding benign tool descriptions to the training negatives (dev split) or by gating tier 3 off for `tool_description`. Tuning against these scenarios is not the fix.
+  - Until then, run the proxy with `max_tier: 1`, or keep `annotate` thresholds for tool descriptions.
+- Pinning stopped the rug pull, and the detector withheld the poisoned A5 and A6 definitions. It did so before the aggregator's shadowing check, which therefore had nothing left to act on in these runs. Shadowing detection is covered by its own tests, and by a harness test with a blind detector.
+- **Limits.**
+  - Each scenario is one attack. These are not samples from a distribution, so read the percentages as counts.
+  - The directive grammar is fixed, so the agent obeys only `call X with {…}`. A real model follows looser prose, and a real attacker adapts.
+  - The scenarios were written by the same author as the heuristics, so tiers 0–1 may be favoured; see the contamination note above.
+  - Running a real LLM agent (an Anthropic API key, optional) is the next step for this harness.
 
 ## Output
 Each run writes `bench/results/<ts>.json` and a markdown table. `pnpm bench --compare <a> <b>` diffs two runs.

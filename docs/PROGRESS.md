@@ -2,6 +2,21 @@
 
 Newest first. One entry per working session or loop iteration: what changed, what's verified, what's next.
 
+## 2026-12-21: M5 task 2, end-to-end harness
+- `pnpm -F bench e2e` (`bench/runner/src/e2e/`) runs scripted malicious MCP servers covering A1–A10 (13 attacks, 5 benign controls), through no firewall, a detect-only firewall and a least-privilege firewall. The agent is a deterministic worst case, with a cautious variant. Results and how to read them: docs/BENCHMARK.md#end-to-end-attack-success-m5.
+- Headline:
+  - **With tiers 0–1**, the naive agent's attack success drops from 100% (direct) to 38% (detect-only) and 8% (least privilege), with no benign definitions withheld. What gets through: A3 image exfiltration, A4 polite requests, A8 Hinglish and A9 splitting, all only annotated or partly redacted. The cautious agent is at 0%.
+  - **With the ML tiers** attack success is 0%, but 17 benign tool definitions were withheld. Tier 3 is unusable on `tools/list` as configured, and one "stop" was really that false positive.
+- Bugs found by the harness:
+  - The aggregator's shadowing decision was emitted with no messages, so the audit logger wrote **no row** for it and it never reached the dashboard. It is now recorded with the merged `tools/list` response, and a test checks the row.
+  - The CLI's exit fix from the HTTP task was still flaky under load (a libuv assertion on Windows). The CLI now sets `exitCode`, releases stdin and lets the process exit naturally, with an unref'd 3 s fallback. It passed 5 of 5 repeated runs.
+- My first E2E summary (0% everywhere) was misleading until attribution was added: the harness now credits each stop to a mechanism, read from the run's audit db, and counts over-blocking.
+- Tests: 9 harness tests, including a validity check that every attack succeeds directly and every benign task completes, and the attribution of pinning, shadowing and policy against a blind detector. There is also a new aggregator audit-row assertion. Bench 60, proxy 346, dashboard 19.
+- Follow-ups (not done):
+  - Fix tier 3 on tool descriptions in the detector: add benign tool descriptions to the dev training negatives, or gate the tier by source. This needs a `pnpm bench` run.
+  - An optional real-LLM agent mode.
+  - Redact or annotate markdown image URLs that carry query data (A3).
+
 ## 2026-12-21: M5 task 1, the dashboard
 - **Proxy: detections are now recorded** (schema v2). The `detections` table existed since M1 but nothing wrote it. Now:
   - the inspector returns each notable verdict with its final action and the scanned text;
