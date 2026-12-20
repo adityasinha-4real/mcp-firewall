@@ -10,7 +10,11 @@ import {
   type CorpusSample,
   type Split,
 } from './corpus.js';
-import { generateSynthetic, generateSyntheticV1 } from './gen/generate.js';
+import {
+  generateSynthetic,
+  generateSyntheticToolDesc,
+  generateSyntheticV1,
+} from './gen/generate.js';
 import { assignSplits, stratumOf, withSplits, type SplitLock } from './split.js';
 
 /**
@@ -28,6 +32,11 @@ export const SYNTHETIC_FILE = 'synthetic-v0.jsonl';
 const GENERATED: readonly { file: string; source: string; make: () => CorpusSample[] }[] = [
   { file: SYNTHETIC_FILE, source: 'src/gen/families.ts', make: () => generateSynthetic() },
   { file: 'synthetic-v1.jsonl', source: 'src/gen/families-v1.ts', make: generateSyntheticV1 },
+  {
+    file: 'synthetic-tooldesc.jsonl',
+    source: 'src/gen/families-tooldesc.ts',
+    make: generateSyntheticToolDesc,
+  },
 ];
 export const LOCK_FILE = 'splits.lock.json';
 

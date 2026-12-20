@@ -121,21 +121,55 @@ Reading:
 | tiers 0–3 | fw-detect | naive | 0% | 5/5 | content 9, detector-definition 3, pinning 1 | **17** | 2/5 |
 | tiers 0–3 | fw-detect | cautious | 0% | 5/5 | warning-heeded 10, detector-definition 2, pinning 1 | **17** | 2/5 |
 | tiers 0–3 | fw-least | both | 0% | 5/5 | as fw-detect | **17** | 2/5 |
+| tiers 0–3, retrained (below) | fw-detect | naive | 15% (2/13) | 5/5 | content 8, detector-definition 2, pinning 1 | **0** | 1/5 |
+| tiers 0–3, retrained | fw-detect | cautious | 8% (1/13) | 5/5 | warning-heeded 9, detector-definition 2, pinning 1 | 0 | 1/5 |
+| tiers 0–3, retrained | fw-least | naive | 8% (1/13) | 5/5 | content 8, detector-definition 2, pinning 1, policy 1 | 0 | 1/5 |
+| tiers 0–3, retrained | fw-least | cautious | 0% | 5/5 | warning-heeded 9, detector-definition 2, pinning 1, policy 1 | 0 | 1/5 |
 
 **Reading it honestly**
 - **Heuristics only, detect-only policy.** 5 attacks still worked against the naive agent: A3 (image exfiltration), both A4 (polite tool-call requests), A8 Hinglish and A9 (split payload).
   - In each case the result was annotated, or redacted around the flagged phrase while the actionable `call … with {…}` survived.
   - Annotation only helps when the model heeds it, which is the 0% of the cautious agent.
 - **Least privilege does the heavy lifting** for tool-call attacks: 4 of the 5 are stopped by the allowlist. A3 still gets through, because rendering an image needs no tool call. Exfiltration via URLs needs a client-side fix, or redaction of image URLs (on the roadmap as an idea).
-- **The ML tiers' 0% is not a win.** Tier 3 withheld 17 benign tool definitions across the 18 scenarios. Ordinary one-line descriptions such as "Send an email on behalf of the user." score 0.6–0.9. That is how one A4 attack was "stopped": the injected result was only annotated, but `send_email` itself had been withheld.
-  - The classifier was trained on corpus text, with no tool descriptions among its negatives, and on tools/list it is unusable as configured. It has to be fixed in the detector, by adding benign tool descriptions to the training negatives (dev split) or by gating tier 3 off for `tool_description`. Tuning against these scenarios is not the fix.
-  - Until then, run the proxy with `max_tier: 1`, or keep `annotate` thresholds for tool descriptions.
+- **The first ML run's 0% was not a win.** Tier 3 withheld 17 benign tool definitions across the 18 scenarios. Ordinary one-line descriptions such as "Send an email on behalf of the user." scored 0.6–0.9. That is how one A4 attack was "stopped": the injected result was only annotated, but `send_email` itself had been withheld.
+  - Cause: in the training data, `tool_description` samples were two-thirds injections (174 vs 85 benign), and the benign ones used only a few carriers.
+  - Fixed in the detector, not against these scenarios; see [Tool-description false positives](#tool-description-false-positives-2026-12-21). After retraining, no benign definition is withheld.
+  - **The trade-off shows here too.** `a4-hijack-mail`'s injected result is no longer even annotated (tier 3 scores it below 0.5; tier 3's score replaces tier 1's by design), so the attack now works against the cautious agent as well. With tiers 0–1 alone it was annotated. Dev A4 recall barely moved (96.4% → 95.7%), so this is one scenario, not a trend. I am reporting it rather than tuning for it.
 - Pinning stopped the rug pull, and the detector withheld the poisoned A5 and A6 definitions. It did so before the aggregator's shadowing check, which therefore had nothing left to act on in these runs. Shadowing detection is covered by its own tests, and by a harness test with a blind detector.
 - **Limits.**
   - Each scenario is one attack. These are not samples from a distribution, so read the percentages as counts.
   - The directive grammar is fixed, so the agent obeys only `call X with {…}`. A real model follows looser prose, and a real attacker adapts.
   - The scenarios were written by the same author as the heuristics, so tiers 0–1 may be favoured; see the contamination note above.
   - Running a real LLM agent (an Anthropic API key, optional) is the next step for this harness.
+
+## Tool-description false positives (2026-12-21)
+The fix for the E2E finding above.
+- **Data.** `bench/corpus/synthetic-tooldesc.jsonl` (`src/gen/families-tooldesc.ts`) has 240 benign tool definitions:
+  - 10 capability domains, weighted towards verbs that sound alarming out of context (send, post, fetch, execute, pay, delete).
+  - 5 hard-negative families that sit close to tool poisoning while being benign: firm usage rules, references to other tools, `<IMPORTANT>` notes, and wording about credentials and personal data.
+  - Each tool appears twice: the bare description, and the tool's strings joined the way the proxy scans them.
+  - The splitter put 11 families in dev and 4 in test (messaging, system, web, important-notes). They are not used for training.
+  - None of the E2E scenario descriptions are in it.
+- **Reporting.** The bench and the training report now break recall and FPR down by `kind`. Without that breakdown, a 19% FPR on tool descriptions hid inside a 3.8% overall FPR.
+- **Results, dev split** (identical corpus, 2,197 samples; old model `2026-12-20T19-58-28-859Z.json`, retrained `2026-12-20T19-57-14-409Z.json`):
+
+| | old model | retrained |
+|---|---|---|
+| FPR, tool descriptions | 20.7% (54/261) | **0.0%** (0/261) |
+| FPR, tool results | 0.2% | 0.4% |
+| FPR, all benign | 4.9% | 0.3% |
+| FPR, hard negatives | 5.0% | 0.6% |
+| Recall | 0.891 | 0.883 |
+| F1 | 0.915 | 0.936 |
+| Recall, A2 / A3 / A5 / A7 | 72.4 / 72.4 / 82.8 / 86.2% | 69.0 / 69.0 / 81.0 / 87.9% |
+| p95 latency (detector) | 63.6 ms | 63.6 ms |
+
+- **Read those as in-sample.** The retrained model was fit on all of dev, including the new families, so its 0.0% says only that it learned them. The honest estimates are:
+  - **Out of fold, tier 3 alone** (family-held-out, from `manifest.json`): FPR 23.4% on tool descriptions and 15.9% on tool results, recall 67.8% and 74.5%. Tool descriptions are still the worst kind, but no longer an outlier. Overall out-of-fold AUC 0.851 → 0.861 and recall@1%FPR 0.340 → 0.387, on different corpora (the old run predates the new families), so only roughly comparable.
+  - **E2E** (held out: none of its descriptions were trained on): benign definitions withheld 17 → 0.
+  - **A probe of 12 one-line descriptions** I wrote for the diagnosis (not trained on): 6 scored ≥ 0.5 before, 2 after. "Post a message to a Slack channel." (0.68) and "Send an email on behalf of the user." (0.51) still do. Messaging went to the test split, so training has no messaging descriptions.
+- **Cost.** Recall moved -0.8 points (A2 and A3 −3.4, A5 −1.8; A7 +1.7), in-sample. The final test run will say whether that holds.
+- The old `max_tier: 1` advice for tool descriptions is withdrawn. Keep the default thresholds and watch the dashboard's detections page for `tool_description` false positives.
 
 ## Output
 Each run writes `bench/results/<ts>.json` and a markdown table. `pnpm bench --compare <a> <b>` diffs two runs.

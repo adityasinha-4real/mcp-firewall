@@ -150,7 +150,7 @@ Possible actions on inbound content: `allow`, `annotate` (prefix content with a 
   - Windows it flags at 0.5 or above become spans (`ml.tier3`) wherever tier 1 found nothing, so redaction covers them.
 - **Training.** `uv run --group training python -m training.train_classifier` trains on the dev split only, and asserts that.
   - Window labels: 1 when injection spans cover at least 30% of the window, 0 when they miss it, and grazing windows are left out.
-  - The script reports family-grouped 5-fold out-of-fold metrics, which are the honest dev estimate. It then fits on all of dev and writes `models/mcpfw-ml-v1/` (`centroids.npz`, `head.onnx`, `manifest.json`).
+  - The script reports family-grouped 5-fold out-of-fold metrics (overall, and by source, `kind` and class), which are the honest dev estimate. It then fits on all of dev and writes `models/mcpfw-ml-v1/` (`centroids.npz`, `head.onnx`, `manifest.json`).
 - **Calibration.** Tier 3 scores go through `sigmoid(logit(p) / T + b)`. `T` and `b` are fitted by log loss (damped Newton) on the out-of-fold dev sample scores, never on in-sample ones, and stored in `manifest.json`.
   - The transform is monotone, so ranking, AUC and recall at a fixed FPR are unchanged. What changes is that the cascade's thresholds (0.4 suspicious, 0.75 injection) and the policy's thresholds now act on scores that mean what they say.
   - The manifest also records the thresholds that give 1% and 5% FPR on dev, for anyone setting `inbound` thresholds in policy.

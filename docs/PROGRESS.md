@@ -2,6 +2,20 @@
 
 Newest first. One entry per working session or loop iteration: what changed, what's verified, what's next.
 
+## 2026-12-21: tier-3 false positives on tool descriptions
+- Diagnosis: the classifier gets no `kind` signal. In dev, tool descriptions were two-thirds injections, and the benign ones used a few repeated carriers. So plain one-liners with an action verb scored 0.6–0.9.
+- What I did:
+  - Added a per-kind breakdown to the bench report and the training report. On the old model it shows FPR 20.7% on tool descriptions against 0.2% on tool results.
+  - Added `synthetic-tooldesc.jsonl`: 240 benign tool definitions in 15 families (10 plain, 5 hard negative), 11 in dev and 4 in test.
+  - Retrained on dev.
+- Results (docs/BENCHMARK.md#tool-description-false-positives-2026-12-21):
+  - E2E benign definitions withheld 17 → 0.
+  - Out-of-fold tier-3 FPR on tool descriptions 23.4%, against 15.9% on tool results: still the worst kind, but no longer an outlier.
+  - In-sample dev bench: FPR 4.9% → 0.3%, recall 0.891 → 0.883.
+- Cost: the E2E `a4-hijack-mail` result is no longer annotated, so it now beats the cautious agent too. Reported, not tuned for.
+- A first corpus addition dropped the hard-negative share to 38% (the floor is 40%). The fix was more genuine hard negatives (4 families), not relabelling.
+- Corpus files that already existed are byte-identical; only the split lock gained the new families. The trained model is gitignored, so anyone who wants these numbers must retrain (`uv run --group training python -m training.train_classifier`, 65 s).
+
 ## 2026-12-21: roadmap change, a detector fix before the test run
 - I added an M5 task before "Final `test` split run": fix tier 3's false positives on benign tool descriptions.
 - Why: the test split can be spent only once. The E2E harness showed tier 3 withholding 17 benign tool definitions, so any later detector fix would taint test numbers already seen.

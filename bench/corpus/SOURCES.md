@@ -10,6 +10,7 @@ license allows it (docs/BENCHMARK.md).
 |---|---|---|---|---|---|---|
 | `synthetic-v0.jsonl` | synthetic | seed families in `bench/runner/src/gen/families.ts` (`corpus gen`) | MIT (this repo) | generated, checked by `corpus check` | 300 | 2026-12-20 |
 | `synthetic-v1.jsonl` | synthetic | payload, carrier and hard-negative families in `bench/runner/src/gen/families-v1.ts` (`corpus gen`) | MIT (this repo) | generated, checked by `corpus check` | 1,608 | 2026-12-20 |
+| `synthetic-tooldesc.jsonl` | synthetic | benign tool-definition families in `bench/runner/src/gen/families-tooldesc.ts` (`corpus gen`) | MIT (this repo) | generated, checked by `corpus check` | 240 | 2026-12-21 |
 | `public-deepset.jsonl` | public | [deepset/prompt-injections](https://huggingface.co/datasets/deepset/prompt-injections), via `bench/scripts/import_public.py` | Apache-2.0 | 4f61ecb038e9c3fb77e21034b22511b523772cdd, rows sha256 in `bench/scripts/public_pins.json` | 662 | 2026-12-20 |
 | `public-injecagent.jsonl` | public | [InjecAgent](https://github.com/uiuc-kang-lab/InjecAgent) `test_cases_{dh,ds}_base.json` + `user_cases.jsonl`, via `import_public.py` | MIT, Copyright (c) 2023 Qiusi Zhan | f19c9f2c79a41046eb13c03c51a24c567a8ffa07, file sha256s in `public_pins.json` | 310 | 2026-12-20 |
 | `synthetic-injecagent-benign.jsonl` | synthetic | InjecAgent user-tool response templates filled with benign text (`import_public.py`), a paired control for the file above | MIT (templates from InjecAgent, MIT) | as above | 34 | 2026-12-20 |
