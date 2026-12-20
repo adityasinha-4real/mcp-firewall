@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import time
 import uuid
 from dataclasses import dataclass
@@ -265,12 +266,17 @@ def test_real_tiers_run_within_budget_and_map_spans_to_the_original_text() -> No
     assert 0.0 <= res.score <= 1.0
     for s in res.spans:
         assert 0 <= s.start < s.end <= len(attack)
+    # A real p95: with only 20 runs, "p95" is the second-slowest run, and one OS or GC hiccup
+    # (single runs reach ~150 ms here against a p95 of ~80 ms) failed the test with no
+    # regression. Warm up first, then take the 95th percentile of 60 runs. The budget stays.
+    for _ in range(3):
+        cascade.run(req(attack), ml=ml)
     times = []
-    for _ in range(20):
+    for _ in range(60):
         t = time.perf_counter()
         cascade.run(req(attack), ml=ml)
         times.append((time.perf_counter() - t) * 1000)
-    p95 = sorted(times)[18]
+    p95 = sorted(times)[math.ceil(0.95 * len(times)) - 1]
     assert p95 < 150, f"p95 {p95:.1f} ms"
 
 

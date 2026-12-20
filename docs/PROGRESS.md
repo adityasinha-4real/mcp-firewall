@@ -2,6 +2,11 @@
 
 Newest first. One entry per working session or loop iteration: what changed, what's verified, what's next.
 
+## 2026-12-21: flaky detector latency test
+- `test_real_tiers_run_within_budget…` failed once in the done check: "p95" 158 ms against the 150 ms budget.
+- It wasn't a regression. Over 300 runs that input has p50 69–76 ms and p95 77–87 ms, with occasional single runs of 130–151 ms (OS scheduling or GC). The test's "p95" over 20 runs was the second-slowest run, so one spike failed it.
+- Fix: 3 warm-up runs, then the real 95th percentile of 60 runs. The 150 ms budget is unchanged. Passed 3 of 3 in isolation and in the full `pnpm test`.
+
 ## 2026-12-21: M6 task 3, write-up
 - `docs/WRITEUP.md`: threat model, design, how it was measured, the test and E2E results, and a failure-cases section. That section covers:
   - the in-sample dev headline that was wrong;
