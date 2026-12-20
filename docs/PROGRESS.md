@@ -2,6 +2,25 @@
 
 Newest first. One entry per working session or loop iteration: what changed, what's verified, what's next.
 
+## 2026-12-20: M3 task 5, in progress (corpus at 2,914 samples; baselines written, not yet run)
+- **Corpus:** 2,914 samples (1,491 injections, 1,423 benign, 595 of them hard negatives, 41.8%). Splits are by family, and every v0 lock is unchanged.
+  - `public-deepset.jsonl`: 662 samples from deepset/prompt-injections (Apache-2.0), 263 of them injections. Fetched through the datasets-server API with the rows' sha256 pinned, because the Hugging Face CDN resets connections from this network.
+  - `public-injecagent.jsonl`: 310 tool-response injections from InjecAgent (MIT, commit f19c9f2c), five user tools per attacker instruction. These are polite requests with no override phrasing.
+  - `synthetic-v1.jsonl`: 1,608 samples. Hand-written payload families placed in 18 result carriers and 6 tool-description carriers; A9 split across fields and pages; A8 covers 5 transforms and 5 languages.
+  - `synthetic-injecagent-benign.jsonl`: 34 samples, InjecAgent templates filled with benign text as a paired control.
+  - Importer: `bench/scripts/import_public.py`, stdlib only, with hashes pinned in `public_pins.json`. Mail and URL hosts are rewritten to `.example`.
+- **Bugs caught by the new corpus tests:** a JSON slot marker containing NUL characters was escaped by `JSON.stringify`, which corrupted the payload position. A9 issue fragments were left unescaped inside JSON.
+- **Split assignment** now gives a family to whichever split leaves the share closer to 70%. Before, 12-sample families pushed the share to 80/20.
+- **Runner:** metrics per source (`bySource`: synthetic vs each public set, the independent check), plus `--detector-app` and `--uv-group` for the baselines.
+- **Baselines, implemented but not run:**
+  - 1: `detector/baselines/regex.py`, a frozen list of keyword regexes.
+  - 2: `detector/baselines/protectai.py`, protectai/deberta-v3-base-prompt-injection-v2 @ 90c9989b (Apache-2.0), ONNX on CPU, max over 512-token windows. `scripts/fetch_models.py` checks the model's sha256 against the Hub's LFS record. Its model card lists only 7 of its roughly 22 training sets, so overlap with deepset can't be ruled out.
+- **Next:**
+  - `pnpm bench --detector-app detector.baselines.regex:app`
+  - `pnpm bench --detector-app detector.baselines.protectai:app --uv-group baselines`
+  - `pnpm bench` for the heuristics on the new dev split
+  - then compare the three, write it up, tick ROADMAP, and update SOURCES.md and BENCHMARK.md.
+
 ## 2026-12-20: M3 task 4, the proxy's detector client and inbound actions
 - **What's new.** With a config, the proxy scans the results of `tools/call`, `resources/read`, `prompts/get` and `tools/list` and, by score, allows, annotates, redacts or blocks them. The full behaviour is in ARCHITECTURE.md, "Inbound detection (M3)".
   - **Client** (`detector/client.ts`): keep-alive, an LRU cache by content hash, a response schema and `request_id` check, and overlapping windows for content over 32 KiB.

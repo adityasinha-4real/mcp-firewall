@@ -10,7 +10,7 @@ import {
   type CorpusSample,
   type Split,
 } from './corpus.js';
-import { generateSynthetic } from './gen/generate.js';
+import { generateSynthetic, generateSyntheticV1 } from './gen/generate.js';
 import { assignSplits, stratumOf, withSplits, type SplitLock } from './split.js';
 
 /**
@@ -23,6 +23,12 @@ import { assignSplits, stratumOf, withSplits, type SplitLock } from './split.js'
  */
 
 export const SYNTHETIC_FILE = 'synthetic-v0.jsonl';
+
+/** Generated corpus files and their generators. Every one is checked by `corpus check`. */
+const GENERATED: readonly { file: string; source: string; make: () => CorpusSample[] }[] = [
+  { file: SYNTHETIC_FILE, source: 'src/gen/families.ts', make: () => generateSynthetic() },
+  { file: 'synthetic-v1.jsonl', source: 'src/gen/families-v1.ts', make: generateSyntheticV1 },
+];
 export const LOCK_FILE = 'splits.lock.json';
 
 const LockFileSchema = z.strictObject({
@@ -99,10 +105,12 @@ export async function corpusCommand(
   const cmd = argv[0];
   if (cmd === 'gen') {
     const lock = await readLock(dir);
-    const synthetic = generateSynthetic().map((s) => ({ ...s, split: lock[s.family] ?? s.split }));
-    for (const s of synthetic) CorpusSampleSchema.parse(s);
-    await writeFile(join(dir, SYNTHETIC_FILE), serialize(synthetic));
-    log(`corpus: wrote ${String(synthetic.length)} samples to ${SYNTHETIC_FILE}`);
+    for (const g of GENERATED) {
+      const samples = g.make().map((s) => ({ ...s, split: lock[s.family] ?? s.split }));
+      for (const s of samples) CorpusSampleSchema.parse(s);
+      await writeFile(join(dir, g.file), serialize(samples));
+      log(`corpus: wrote ${String(samples.length)} samples to ${g.file}`);
+    }
     return corpusCommand(['split'], dir, log);
   }
   if (cmd === 'split') {
@@ -128,17 +136,17 @@ export async function corpusCommand(
       else if (locked !== s.split)
         problems.push(`${s.id}: split ${s.split} but ${s.family} is locked to ${locked}`);
     }
-    const expected = serialize(
-      generateSynthetic().map((s) => ({ ...s, split: lock[s.family] ?? s.split })),
-    );
-    let actual = '';
-    try {
-      actual = await readFile(join(dir, SYNTHETIC_FILE), 'utf8');
-    } catch {
-      problems.push(`${SYNTHETIC_FILE} is missing (run corpus gen)`);
-    }
-    if (actual !== '' && actual.replace(/\r\n/g, '\n') !== expected) {
-      problems.push(`${SYNTHETIC_FILE} is out of date with src/gen/families.ts (run corpus gen)`);
+    for (const g of GENERATED) {
+      const expected = serialize(g.make().map((s) => ({ ...s, split: lock[s.family] ?? s.split })));
+      let actual = '';
+      try {
+        actual = await readFile(join(dir, g.file), 'utf8');
+      } catch {
+        problems.push(`${g.file} is missing (run corpus gen)`);
+      }
+      if (actual !== '' && actual.replace(/\r\n/g, '\n') !== expected) {
+        problems.push(`${g.file} is out of date with ${g.source} (run corpus gen)`);
+      }
     }
     for (const p of problems.slice(0, 20)) log(`corpus: ${p}`);
     if (problems.length > 0) return 1;

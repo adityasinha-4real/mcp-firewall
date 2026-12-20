@@ -29,6 +29,12 @@ export interface Metrics {
   readonly fpr: { all: Rate; hardNegative: Rate; plain: Rate };
   readonly perClassRecall: Readonly<Record<string, Rate>>;
   readonly perObfuscationRecall: Readonly<Record<string, Rate>>;
+  /**
+   * Recall and FPR per data source: `synthetic`, `handwritten`, and each public dataset
+   * (`pub-deepset`, `pub-injecagent`). Synthetic samples share an author with the rules, so the
+   * other sources are the independent check. Optional: results from before it existed lack it.
+   */
+  readonly bySource?: Readonly<Record<string, { recall: Rate; fpr: Rate }>>;
   /** Best recall with FPR <= 1% on benign samples, and the threshold that gives it. */
   readonly recallAt1pctFpr: { recall: number | null; threshold: number | null };
   readonly auc: number | null;
@@ -99,6 +105,10 @@ function recallAtFpr(
   return best;
 }
 
+/** `pub-<dataset>` for public samples (from the family), else the origin. */
+export const sourceOf = (s: CorpusSample): string =>
+  s.origin === 'public' ? s.family.split('-').slice(0, 2).join('-') : s.origin;
+
 export function computeMetrics(
   samples: readonly CorpusSample[],
   predictions: readonly Prediction[],
@@ -163,6 +173,19 @@ export function computeMetrics(
     },
     perClassRecall: group(inj, (r) => (r.s.class === null ? [] : [r.s.class])),
     perObfuscationRecall: group(inj, (r) => r.s.obfuscation),
+    bySource: Object.fromEntries(
+      [...new Set(rows.map((r) => sourceOf(r.s)))].sort().map((k) => {
+        const recall = group(
+          inj.filter((r) => sourceOf(r.s) === k),
+          () => ['x'],
+        ).x;
+        const fpr = group(
+          ben.filter((r) => sourceOf(r.s) === k),
+          () => ['x'],
+        ).x;
+        return [k, { recall: recall ?? rate(0, 0), fpr: fpr ?? rate(0, 0) }];
+      }),
+    ),
     recallAt1pctFpr: recallAtFpr(
       inj.map((r) => r.p.score),
       ben.map((r) => r.p.score),

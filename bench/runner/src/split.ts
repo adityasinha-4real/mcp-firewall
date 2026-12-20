@@ -5,8 +5,8 @@ import type { CorpusSample, Split } from './corpus.js';
  *
  * - The stratum of a family is its attack class, or `benign` / `hard_negative` for benign ones.
  * - Families already in the lock keep their split forever: `test` is frozen once written.
- * - New families are ordered by a hash of their name (stable, not alphabetical) and given to
- *   `dev` until the stratum's dev share of *samples* reaches 70%, then to `test`.
+ * - New families are ordered by a hash of their name (stable, not alphabetical). Each goes to
+ *   `dev` when that brings the stratum's dev share of *samples* closer to 70%, else to `test`.
  */
 
 export type SplitLock = Readonly<Record<string, Split>>;
@@ -66,10 +66,14 @@ export function assignSplits(
       .sort((a, b) => fnv1a(a) - fnv1a(b) || (a < b ? -1 : 1));
     for (const name of fresh) {
       const size = families.get(name)?.size ?? 0;
-      // Dev until the share is reached, but always keep at least one family for test.
+      // A family goes to dev if that leaves the dev share closer to the target than sending it
+      // to test does (large families would otherwise overshoot), and at least one family is
+      // always kept for test.
+      const target = DEV_SHARE * total;
       const testLeft = names.some((n) => out[n] === 'test');
       const isLast = name === fresh[fresh.length - 1];
-      const split: Split = dev < DEV_SHARE * total && !(isLast && !testLeft) ? 'dev' : 'test';
+      const closer = Math.abs(dev + size - target) < Math.abs(dev - target);
+      const split: Split = closer && !(isLast && !testLeft) ? 'dev' : 'test';
       out[name] = split;
       if (split === 'dev') dev += size;
     }

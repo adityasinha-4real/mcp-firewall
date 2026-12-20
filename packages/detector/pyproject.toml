@@ -11,6 +11,12 @@ dependencies = [
 ]
 
 [dependency-groups]
+baselines = [
+    "huggingface-hub==0.36.0",
+    "numpy==2.4.6",
+    "onnxruntime==1.32.0",
+    "tokenizers==0.22.1",
+]
 dev = [
     "httpx2==2.18.1",
     "hypothesis==6.140.2",
@@ -55,3 +61,8 @@ plugins = ["pydantic.mypy"]
 init_forbid_extra = true
 init_typed = true
 warn_required_dynamic_aliases = true
+
+[[tool.mypy.overrides]]
+# Baseline-only dependencies (dependency group "baselines") ship no type information.
+module = ["onnxruntime", "onnxruntime.*", "tokenizers", "tokenizers.*"]
+ignore_missing_imports = true

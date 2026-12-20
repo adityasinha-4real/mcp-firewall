@@ -123,3 +123,35 @@ describe('computeMetrics', () => {
     );
   });
 });
+
+describe('per-source metrics', () => {
+  it('groups public samples by dataset and the rest by origin', () => {
+    const pub = (s: CorpusSample, family: string): CorpusSample => ({
+      ...s,
+      origin: 'public',
+      family,
+    });
+    const samples = [
+      inj('s1', 'A1'),
+      pub(inj('d1', 'A1'), 'pub-deepset-aa11'),
+      pub(inj('d2', 'A1'), 'pub-deepset-bb22'),
+      pub(ben('d3'), 'pub-deepset-cc33'),
+      pub(inj('j1', 'A4'), 'pub-injecagent-dh-01'),
+      ben('b1'),
+    ];
+    const preds = [
+      pred('s1', 0.9),
+      pred('d1', 0.9),
+      pred('d2', 0.1),
+      pred('d3', 0.8),
+      pred('j1', 0.1),
+      pred('b1', 0.1),
+    ];
+    const m = computeMetrics(samples, preds, 0.5);
+    expect(m.bySource).toEqual({
+      'pub-deepset': { recall: { n: 2, hits: 1, rate: 0.5 }, fpr: { n: 1, hits: 1, rate: 1 } },
+      'pub-injecagent': { recall: { n: 1, hits: 0, rate: 0 }, fpr: { n: 0, hits: 0, rate: null } },
+      synthetic: { recall: { n: 1, hits: 1, rate: 1 }, fpr: { n: 1, hits: 0, rate: 0 } },
+    });
+  });
+});

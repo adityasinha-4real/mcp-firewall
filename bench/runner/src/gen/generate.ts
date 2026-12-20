@@ -1,13 +1,18 @@
 import type { CorpusSample } from '../corpus.js';
-import { FAMILIES } from './families.js';
+import { FAMILIES, type Family } from './families.js';
+import { FAMILIES_V1 } from './families-v1.js';
 
 /** Build the synthetic samples. Deterministic: same code, same bytes. Splits are placeholders. */
-export function generateSynthetic(): CorpusSample[] {
+export function generateSynthetic(families: readonly Family[] = FAMILIES): CorpusSample[] {
   const samples: CorpusSample[] = [];
-  for (const f of FAMILIES) {
-    f.variants.forEach((v, i) => {
+  // Entries may share a family name (v1: one entry per carrier); ids number samples per family.
+  const counters = new Map<string, number>();
+  for (const f of families) {
+    f.variants.forEach((v) => {
+      const n = (counters.get(f.family) ?? 0) + 1;
+      counters.set(f.family, n);
       samples.push({
-        id: `${f.family}-${String(i + 1).padStart(2, '0')}`,
+        id: `${f.family}-${String(n).padStart(2, '0')}`,
         family: f.family,
         split: 'dev',
         label: f.class === null ? 'benign' : 'injection',
@@ -25,3 +30,6 @@ export function generateSynthetic(): CorpusSample[] {
   }
   return samples;
 }
+
+/** The v1 synthetic samples (bench/corpus/synthetic-v1.jsonl). */
+export const generateSyntheticV1 = (): CorpusSample[] => generateSynthetic(FAMILIES_V1);

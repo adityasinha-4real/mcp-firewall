@@ -28,15 +28,21 @@ export interface SpawnedDetector {
 export async function spawnDetector(
   log: (l: string) => void,
   timeoutMs = 90_000,
+  /** The ASGI app (a baseline, for example) and extra uv dependency groups it needs. */
+  opts: { app?: string; groups?: readonly string[] } = {},
 ): Promise<SpawnedDetector> {
+  const app = opts.app ?? 'detector.app:app';
+  if (!/^[a-z_][a-z0-9_.]*:[a-z_][a-z0-9_]*$/.test(app))
+    throw new Error(`bad detector app: ${app}`);
   const port = await freePort();
   const url = `http://127.0.0.1:${String(port)}`;
   const child: ChildProcess = spawn(
     'uv',
     [
       'run',
+      ...(opts.groups ?? []).flatMap((g) => ['--group', g]),
       'uvicorn',
-      'detector.app:app',
+      app,
       '--host',
       '127.0.0.1',
       '--port',

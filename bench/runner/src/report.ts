@@ -13,6 +13,7 @@ export interface BenchResult {
   readonly corpus: { readonly samples: number; readonly sha256: string };
   readonly detector: { readonly url: string; readonly spawned: boolean; readonly health: Health };
   readonly options: {
+    readonly detectorApp?: string;
     readonly threshold: number;
     readonly maxTier: number;
     readonly deadlineMs: number;
@@ -96,6 +97,15 @@ export function renderMarkdown(r: BenchResult): string {
       Object.entries(m.perClassRecall).map(([k, v]) => [k, rateCell(v)]),
     ),
   ];
+  if (m.bySource !== undefined && Object.keys(m.bySource).length > 1) {
+    out.push(
+      '',
+      table(
+        ['Source', 'Recall', 'FPR'],
+        Object.entries(m.bySource).map(([k, v]) => [k, rateCell(v.recall), rateCell(v.fpr)]),
+      ),
+    );
+  }
   if (Object.keys(m.perObfuscationRecall).length > 0) {
     out.push(
       '',

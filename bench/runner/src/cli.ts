@@ -57,7 +57,7 @@ export async function run(
   log: (line: string) => void,
   deps: RunDeps = {},
 ): Promise<number> {
-  let values: Record<string, string | boolean | undefined>;
+  let values: Record<string, string | boolean | string[] | undefined>;
   let positionals: string[];
   try {
     ({ values, positionals } = parseArgs({
@@ -69,6 +69,8 @@ export async function run(
         corpus: { type: 'string', default: DEFAULT_CORPUS },
         compare: { type: 'boolean', default: false },
         url: { type: 'string' },
+        'detector-app': { type: 'string' },
+        'uv-group': { type: 'string', multiple: true },
         threshold: { type: 'string', default: '0.5' },
         'max-tier': { type: 'string', default: '3' },
         'deadline-ms': { type: 'string', default: '120' },
@@ -146,7 +148,10 @@ export async function run(
     const url =
       typeof values.url === 'string'
         ? values.url
-        : (detector = await (deps.spawn ?? spawnDetector)(log)).url;
+        : (detector = await (deps.spawn ?? spawnDetector)(log, 300_000, {
+            ...(typeof values['detector-app'] === 'string' ? { app: values['detector-app'] } : {}),
+            groups: (values['uv-group'] as string[] | undefined) ?? [],
+          })).url;
     const h = await health(url);
     if (h.status !== 'ok') throw new DetectorError(`detector is ${h.status}`);
     const predictions: Prediction[] = [];
@@ -161,7 +166,14 @@ export async function run(
       split: split.data,
       corpus: { samples: samples.length, sha256: corpusDigest(samples) },
       detector: { url, spawned: detector !== undefined, health: h },
-      options: { threshold, maxTier, deadlineMs },
+      options: {
+        threshold,
+        maxTier,
+        deadlineMs,
+        ...(typeof values['detector-app'] === 'string'
+          ? { detectorApp: values['detector-app'] }
+          : {}),
+      },
       metrics: computeMetrics(samples, predictions, threshold),
       predictions,
     };
