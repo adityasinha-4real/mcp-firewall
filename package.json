@@ -17,7 +17,8 @@
     "typecheck:js": "pnpm -r typecheck",
     "typecheck:py": "uv run --directory packages/detector mypy detector tests",
     "format": "prettier --write .",
-    "bench": "pnpm -F bench start"
+    "bench": "pnpm -F bench start",
+    "bootstrap": "bash scripts/bootstrap.sh"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

@@ -42,7 +42,7 @@ Work top to bottom. Each milestone ends with something you can demo.
 - [x] Final `test` split run
 
 ## M6: Ship (week 8)
-- [ ] README with install instructions for one command, and the benchmark table
+- [x] README with install instructions for one command, and the benchmark table
 - [ ] [HUMAN] Record the demo GIF for the README
 - [ ] Technical write-up/blog: threat model, design, results, failure cases (be honest about misses)
 - [ ] [HUMAN] Publish to npm as `mcp-firewall`, and the detector as a Docker image

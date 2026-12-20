@@ -2,6 +2,12 @@
 
 Newest first. One entry per working session or loop iteration: what changed, what's verified, what's next.
 
+## 2026-12-21: M6 task 1, README
+- `pnpm run bootstrap [-- --ml]` (`scripts/bootstrap.sh`) is the one-command setup from a clone. It checks for Node 22.12+, pnpm and uv, installs and builds, runs `uv sync`, and with `--ml` fetches the encoder and trains tiers 2–3. It also writes and validates `mcp-firewall.yaml`, and prints the client config with native paths (Git Bash on Windows).
+  - It is idempotent; both the skip path and the training path were tested here.
+  - Retraining gives a byte-identical model (same sha256 for `head.onnx` and `centroids.npz`), so the published test numbers are reproducible.
+- README rewritten: features as built, the install steps, the final test-split table with both baselines, the E2E summary, and the known misses. Publishing to npm and Docker is still a [HUMAN] task, so the install is from a clone.
+
 ## 2026-12-21: M5 done, final test-split run
 - One shot on `test` (957 samples) at `eac76b6`, for 4 configurations: regex, protectai, ours with tiers 0–1, ours with tiers 0–3. Table and reading: docs/BENCHMARK.md#final-results-test-split-2026-12-21-one-shot.
 - Ours, all tiers: F1 0.719, AUC 0.835, recall@1%FPR 0.271, FPR 15.2% (hard negatives 21.9%), p95 83 ms. protectai: F1 0.605, AUC 0.757, FPR 19.3%, p95 219 ms.
