@@ -14,15 +14,31 @@
       "Bash(uv run mypy:*)",
       "Bash(git status)",
       "Bash(git diff:*)",
-      "Bash(git log:*)"
+      "Bash(git log:*)",
+      "Bash(gh run:*)",
+      "Bash(git add:*)",
+      "Bash(git commit:*)"
     ],
     "deny": [
       "Read(./.env)",
       "Read(./.env.*)",
       "Read(./data/**)",
-      "Bash(git push:*)",
       "Bash(npm publish:*)",
       "Bash(pnpm publish:*)"
+    ]
+  },
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/scripts/check-done.sh\"",
+            "timeout": 600,
+            "statusMessage": "Checking tests, lint and roadmap..."
+          }
+        ]
+      }
     ]
   }
 }
