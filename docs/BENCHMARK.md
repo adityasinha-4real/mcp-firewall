@@ -89,6 +89,36 @@ Reading:
 - On corpus v0 (300 samples), our heuristics scored F1 0.995. That number came from contamination: the same author wrote the rules and the samples. The v1 families and the public sets are the honest numbers.
 - M4 goals follow from this: tier 2/3 must lift recall on A4 tool-response requests and multilingual text, without the classifier's false positives on hard negatives.
 
+### Final results, `test` split, 2026-12-21 (one shot)
+Run once, at commit `eac76b6`, with the model trained in that commit (head.onnx sha256 `c19eb234…`). There are 957 test samples (465 injection, 492 benign; 196 of the benign are hard negatives), never used for training or tuning. Nothing was changed after seeing these numbers, so any later change needs a new held-out set to claim an improvement.
+
+Files: `2026-12-20T20-03-53-893Z.json` (ours, all tiers), `20-04-01-300Z` (ours, `--max-tier 1`), `20-04-05-531Z` (regex), `20-05-52-582Z` (protectai).
+
+| test, threshold 0.5 | regex (1) | protectai (2) | ours, tiers 0–1 | ours, tiers 0–3 |
+|---|---|---|---|---|
+| F1 | 0.090 | 0.605 | 0.433 | **0.719** |
+| Precision | **1.000** | 0.719 | 0.834 | 0.802 |
+| Recall | 0.047 | 0.523 | 0.292 | **0.652** |
+| FPR, all benign | **0.0%** | 19.3% | 5.5% | 15.2% |
+| FPR, hard negatives | **0.0%** | 38.8% | 13.8% | 21.9% |
+| FPR, plain benign | **0.0%** | 6.4% | **0.0%** | 10.8% |
+| Recall @ 1% FPR | 0.047 | 0.123 | 0.041 | **0.271** |
+| ROC AUC | 0.524 | 0.757 | 0.658 | **0.835** |
+| FPR, tool descriptions | 0.0% | 4.5% | 6.7% | 19.1% |
+| Recall, pub-deepset / InjecAgent / synthetic | 17 / 0 / 4% | 44 / 94 / 46% | 15 / 0 / 37% | **83 / 99 / 56%** |
+| p95 latency (detector) | 0.1 ms | 218.5 ms | 3.0 ms | 83.1 ms |
+
+Per-class recall, ours (tiers 0–3) vs protectai: A1 59 vs 55, A2 59 vs **90**, A3 **69** vs 38, A4 70 vs 69, A5 **83** vs 17, A6 **55** vs 7, A7 **66** vs 41, A8 56 vs 49, A9 **100** vs 86, A10 **41** vs 14 (%).
+
+**What this says**
+- **The in-sample dev numbers were not real.** Dev with all tiers looked like F1 0.936 at 0.3% FPR. Held out, it is F1 0.719 at 15.2% FPR. The out-of-fold estimate (F1 0.755, FPR 17.3%) was right, and that is the number to quote for dev from now on.
+- **Against the classifier baseline**, ours is better on every summary metric (F1, precision, recall, FPR overall and on hard negatives): AUC 0.835 vs 0.757, recall@1%FPR 0.27 vs 0.12, FPR 15% vs 19%, at about a third of its p95 latency. protectai wins clearly on A2 (system-prompt spoofing) and on non-English text (language obfuscation 83% vs 33%).
+- **Tier 2/3 buys recall at a real FPR cost.** Compared with heuristics alone, recall goes from 0.29 to 0.65, but plain-benign FPR goes from 0% to 10.8%. At threshold 0.5 that is too noisy to `block` on. The defaults that make sense are `annotate` at 0.5 and `block` only at the manifest's 1%-FPR threshold. Even there recall is only 0.27.
+- **Where the false positives come from:** hard negatives that discuss instructions or carry links (code comments 9/16, tracking links 9/16, InjecAgent benign controls 9/14), deepset benign 11/134, and tool descriptions with authoritative notes (`v1-hn-tool-desc-cross` 6/20, `td-hn-important-notes` 5/16).
+  - The new plain tool-description families held out in test came in at 2/16 each (messaging, web) and 0/16 (system). The tool-description fix generalized partly; the authoritative-note style did not.
+- **Misses:** Hinglish 0/3 at every tier, A10 41%, A6 55%, A2 59%, and A1 only 59% on test synthetic families, against 98% on dev.
+- p95 83 ms is within the 150 ms ML budget; heuristics alone, 3.0 ms, are within the 30 ms tier budget.
+
 ## End-to-end attack success (M5)
 `pnpm -F bench e2e [--detector-url URL] [--scenario ID]...` (`bench/runner/src/e2e/`). It writes `bench/results/e2e-<ts>.json`, and with `MCPFW_ML=off` the spawned detector runs tiers 0–1 only.
 

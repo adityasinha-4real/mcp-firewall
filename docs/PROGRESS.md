@@ -2,6 +2,12 @@
 
 Newest first. One entry per working session or loop iteration: what changed, what's verified, what's next.
 
+## 2026-12-21: M5 done, final test-split run
+- One shot on `test` (957 samples) at `eac76b6`, for 4 configurations: regex, protectai, ours with tiers 0–1, ours with tiers 0–3. Table and reading: docs/BENCHMARK.md#final-results-test-split-2026-12-21-one-shot.
+- Ours, all tiers: F1 0.719, AUC 0.835, recall@1%FPR 0.271, FPR 15.2% (hard negatives 21.9%), p95 83 ms. protectai: F1 0.605, AUC 0.757, FPR 19.3%, p95 219 ms.
+- The honest headline: the in-sample dev bench (F1 0.936, FPR 0.3%) badly overstated quality. The out-of-fold estimate was close. At threshold 0.5 the ML tiers are an annotate signal, not a block signal.
+- The test split is now spent: future detector changes need a new held-out set (new families, never trained on) before claiming improvements.
+
 ## 2026-12-21: tier-3 false positives on tool descriptions
 - Diagnosis: the classifier gets no `kind` signal. In dev, tool descriptions were two-thirds injections, and the benign ones used a few repeated carriers. So plain one-liners with an action verb scored 0.6–0.9.
 - What I did:
