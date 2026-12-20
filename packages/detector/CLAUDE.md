@@ -23,6 +23,7 @@ tests/
 - Offsets in `spans` must map back to the *original* text. `normalize.py` maintains the mapping, and there's a property-based test (hypothesis) to check it.
 - Load models once at startup. `/healthz` returns 503 until they are ready.
 - Never train or tune thresholds on the `test` split. `training/` must assert this.
+- **No quadratic regexes.** Content is attacker-controlled. Every unbounded `\S+`, `\W*` or `[^x]*` in front of an alternation, and every pair of overlapping bounded quantifiers (`\S{1,300}[^.]{0,80}`), has caused a ReDoS here (up to 92 s on 40 KB). Bound them, keep adjacent quantifiers disjoint, and keep `test_no_rule_or_view_is_quadratic_on_repetitive_input` green.
 - Keep model artifacts out of git. They go in `models/` (gitignored), fetched by `scripts/fetch_models.py`.
 
 ## Commands

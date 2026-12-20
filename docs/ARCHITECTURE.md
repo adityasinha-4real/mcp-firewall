@@ -119,6 +119,12 @@ Response:
 ```
 Contract rules: `score` is calibrated to [0,1], `spans` offsets refer to the concatenated normalized text plus a mapping back to the original, and the detector must respect `deadline_ms` by returning the best result so far with `tier_reached`.
 
+As implemented in M3 (`packages/detector/detector/cascade.py`):
+- **Offsets.** Span `start`/`end` are offsets into the **original** content texts joined with `"\n"`. Tier 0 keeps a per-character map from every normalized view back to that text, and text decoded from a blob maps to the whole blob.
+- **Tiers.** Tier 0 normalizes (`normalize.py`) and tier 1 runs the heuristics (`heuristics/`). `tier_reached` is the last tier that **finished**. The deadline is checked before each tier and between rule families, and when it passes the response carries the best score so far. With `max_tier: 0` the score comes only from tier 0 signals (tag characters, invisible characters, homoglyphs).
+- **Labels.** `benign` below 0.4, `suspicious` from 0.4, `injection` from 0.75. The proxy maps scores to actions with the policy thresholds; the label is informational.
+- **Known limit.** Normalization itself isn't interruptible. Its cost is linear: about 1 s per MB of adversarial text, and well under 1 ms for typical results. The proxy should cap the content size it sends (M3 task 4).
+
 ## Storage
 SQLite in WAL mode (`PRAGMA user_version` = schema version, currently 1). The path is `audit.db` from the policy, resolved relative to the policy file, because MCP clients start the proxy from arbitrary working directories. `--audit-db` overrides it. If the database can't be opened, the proxy refuses to start.
 

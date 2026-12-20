@@ -26,7 +26,7 @@ def scan_request(**overrides: Any) -> dict[str, Any]:
 def test_healthz_ok() -> None:
     res = client.get("/healthz")
     assert res.status_code == 200
-    assert res.json() == {"status": "ok", "tiers_ready": []}
+    assert res.json() == {"status": "ok", "tiers_ready": [0, 1]}
 
 
 def test_scan_returns_contract_shape() -> None:
@@ -45,7 +45,7 @@ def test_scan_returns_contract_shape() -> None:
     }
     assert data["request_id"] == body["request_id"]
     assert data["label"] == "benign"
-    assert data["tier_reached"] == 0
+    assert data["tier_reached"] == 1
     assert 0.0 <= data["score"] <= 1.0
     assert data["latency_ms"] >= 0
     ScanResponse.model_validate(data)

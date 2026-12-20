@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { CorpusError, loadCorpus, SplitSchema } from './corpus.js';
@@ -28,6 +28,12 @@ import { spawnDetector, type SpawnedDetector } from './spawn-detector.js';
 
 export const DEFAULT_CORPUS = fileURLToPath(new URL('../../corpus/', import.meta.url));
 export const DEFAULT_RESULTS = fileURLToPath(new URL('../../results/', import.meta.url));
+
+/**
+ * Paths on the command line are relative to where the user ran `pnpm bench`: pnpm runs the
+ * script inside bench/runner but records the caller's directory in INIT_CWD.
+ */
+export const userPath = (p: string): string => resolve(process.env.INIT_CWD ?? process.cwd(), p);
 
 export const EXIT_USAGE = 2;
 export const EXIT_CORPUS = 3;
@@ -82,7 +88,7 @@ export async function run(
     }
     try {
       const [a, b] = await Promise.all(
-        positionals.map(async (p) => parseResult(JSON.parse(await readFile(p, 'utf8')))),
+        positionals.map(async (p) => parseResult(JSON.parse(await readFile(userPath(p), 'utf8')))),
       );
       if (a === undefined || b === undefined) return EXIT_USAGE;
       log(renderCompare(a, b));
@@ -115,7 +121,9 @@ export async function run(
 
   let samples;
   try {
-    samples = (await loadCorpus(String(values.corpus))).filter((s) => s.split === split.data);
+    samples = (await loadCorpus(userPath(String(values.corpus)))).filter(
+      (s) => s.split === split.data,
+    );
   } catch (err) {
     if (err instanceof CorpusError) {
       log(`bench: invalid corpus: ${err.message}`);
@@ -157,7 +165,7 @@ export async function run(
       metrics: computeMetrics(samples, predictions, threshold),
       predictions,
     };
-    const out = String(values.out);
+    const out = userPath(String(values.out));
     await mkdir(out, { recursive: true });
     const base = createdAt.replace(/[:.]/g, '-');
     const md = renderMarkdown(result);

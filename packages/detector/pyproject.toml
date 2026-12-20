@@ -13,6 +13,7 @@ dependencies = [
 [dependency-groups]
 dev = [
     "httpx2==2.18.1",
+    "hypothesis==6.140.2",
     "mypy==2.5.0",
     "pytest==9.2.0",
     "ruff==0.17.8",
@@ -35,7 +36,14 @@ target-version = "py311"
 select = ["E", "F", "W", "I", "N", "UP", "B", "A", "S", "BLE", "C4", "PT", "RET", "SIM", "TID", "RUF"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101"]
+# Tests: asserts, and attack text that looks like secrets or uses lookalike letters on purpose.
+"tests/**" = ["S101", "S105", "E501", "RUF001", "RUF003"]
+# Rule files are regexes: long lines are clearer than split patterns.
+"detector/heuristics/*.py" = ["E501"]
+# Patterns that match secrets, not secrets.
+"detector/heuristics/base.py" = ["E501", "S105"]
+# The homoglyph table maps lookalike letters on purpose.
+"detector/normalize.py" = ["RUF001", "RUF003"]
 
 [tool.mypy]
 python_version = "3.11"

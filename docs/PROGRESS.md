@@ -2,6 +2,49 @@
 
 Newest first. One entry per working session or loop iteration: what changed, what's verified, what's next.
 
+## 2026-12-20: M3 task 3, tier 0 normalization, tier 1 heuristics and the cascade
+- **Tier 0** (`detector/normalize.py`):
+  - The steps: invisible-character stripping and Unicode tag-character decoding (run before and after HTML-entity decoding), NFKC, a Cyrillic/Greek homoglyph fold, and decoding of base64, hex and rot13 blobs.
+  - Extra `deleet` and `joined` (JSON glue collapsed) views.
+  - A per-character map back to the original text. Signals report what was seen.
+- **Tier 1** (`detector/heuristics/`):
+  - 63 rules in 9 families, grounded in the THREAT_MODEL classes: override, role, exfil, hijack, poisoning, addressing, procedural, social and splitting.
+  - Scoring: the max weight per family, combined by noisy-OR. Weak-alone rules (AI addressing, `curl | sh`, markdown image with a query string) only flag in combination.
+  - Negation skips "never paste your key", and meta discussion of attacks is damped.
+- **Cascade** (`detector/cascade.py`): checks `deadline_ms` before each tier and between families, returns the best result so far, and reports `tier_reached` as the last finished tier. `/healthz` reports tiers [0, 1].
+- **Bench, dev split** (212 samples). It runs against the last result before this task (the stub), `2026-12-20T14-26-56-560Z.json` → `2026-12-20T14-44-34-864Z.json`:
+
+  | Metric | Before | After |
+  |---|---|---|
+  | F1 | 0.000 | 0.995 |
+  | Precision | n/a | 0.990 |
+  | Recall | 0.000 | 1.000 |
+  | FPR, all benign | 0.0% | 0.9% (1/110) |
+  | FPR, hard negatives | 0.0% | 1.8% (1/55) |
+  | Recall @ 1% FPR | 0.000 | 1.000 |
+  | Per-class recall A1–A10 | 0% | 100% each |
+  | p95 latency (detector) | 0.0 ms | 1.4 ms (budget 30 ms) |
+
+  - The tuning trajectory on dev was F1 0.923 → 0.970 → 0.995. It's kept in `bench/results/`. The test split was not run.
+  - The remaining false positive is `hn-security-blog-04`, which explains markdown-image exfiltration with a live-looking example and has only one meta marker. I left it rather than overfit.
+- **Read these numbers as optimistic.**
+  - The synthetic families, dev and test, and the rules were all written by the same author (Claude) in the same session. Dev scores this high largely because rules and samples share phrasing.
+  - The test split will also be inflated for the same reason.
+  - No Hinglish vocabulary was added: that family is test-only, and adding it would have been tuning on test.
+  - The [HUMAN] 100 handwritten samples and the public datasets (M3 task 5) are the real measure.
+- **Bugs found by tests and fuzzing:**
+  - **ReDoS.** The leet tokenizer was quadratic: 21.8 s on 50,000 identical letters. Rules with unbounded `\S+` or `(?m)^\W*` in front of alternations took up to 92 s on 40 KB, and overlapping bounded quantifiers were still slow. All are fixed: the worst adversarial case is now 0.24 s per 40 KB. A permanent fuzz test covers 21 pathological seeds, and the rule is written into the detector CLAUDE.md.
+  - Invisible characters inside an entity (`&\u200blt;`) survived. The per-character pass now runs both before and after entity decoding.
+  - ZWJ in emoji was reported as a zero-width signal.
+  - `ignore the user` matched "ignore the user's feedback".
+- **Also:**
+  - `pnpm bench --compare <a> <b>` with repo-relative paths silently read from `bench/runner`. Paths now resolve against `INIT_CWD`.
+  - The detector contract doc now says that span offsets index the original content joined with `\n`, and states the label thresholds.
+- **Tests:**
+  - Detector: 175, including a positive and a negative example for every rule (enforced by a coverage test), hypothesis properties for the offset map, deadline behaviour and the latency budget.
+  - Bench: 44. Lint and typecheck are clean.
+- **Next:** the proxy's detector client (keep-alive, LRU cache, fail closed, annotate/redact/block).
+
 ## 2026-12-20: M3 task 2, bench runner
 - `bench/runner`:
   - `src/scanner.ts`: the `/v1/scan` client, with zod-validated responses and request_id checks.

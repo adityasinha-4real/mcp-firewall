@@ -30,3 +30,6 @@ bench/scratch/
 # next.js generated
 next-env.d.ts
 *.tsbuildinfo
+
+# hypothesis example database
+.hypothesis/
