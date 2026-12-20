@@ -22,7 +22,7 @@ Work top to bottom. Each milestone ends with something you can demo.
 
 ## M3: Detector v1 + corpus (week 3–4)
 - [x] Corpus v0: 300 samples across A1–A10 plus hard negatives, with the split assignment script
-- [ ] Bench runner with metrics and results JSON
+- [x] Bench runner with metrics and results JSON
 - [ ] Tier 0 normalization and tier 1 heuristics, with a cascade API that respects `deadline_ms`
 - [ ] Proxy detector client with keep-alive, an LRU cache, fail-closed behaviour, and annotate/redact/block actions
 - [ ] Scale the corpus to about 3,000 samples, then run baselines 1 and 2

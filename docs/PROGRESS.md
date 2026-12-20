@@ -2,6 +2,18 @@
 
 Newest first. One entry per working session or loop iteration: what changed, what's verified, what's next.
 
+## 2026-12-20: M3 task 2, bench runner
+- `bench/runner`:
+  - `src/scanner.ts`: the `/v1/scan` client, with zod-validated responses and request_id checks.
+  - `src/metrics.ts`: pure metrics.
+  - `src/report.ts`: results JSON, markdown and compare.
+  - `src/spawn-detector.ts`: starts uvicorn on a free port and kills the tree on Windows.
+- `pnpm bench` now really scans. See docs/BENCHMARK.md for flags, metrics and exit codes.
+- First real run, against the M0 stub detector (which scores everything 0), on dev (212 samples): F1 0.000, recall 0.000, FPR 0/110, recall@1%FPR 0.000, AUC 0.500, all samples at tier 0. That's the expected "nothing detected" baseline. Written to `bench/results/2026-12-20T14-26-56-560Z.json`.
+- Fixed while running it for real: spawning with `shell: true` raised DEP0190. uv is a real executable, so the shell is gone. Checked that no python or uvicorn process is left after a run.
+- Tests: 44 in bench. They cover hand-computed metrics (confusion, FPR split, per class and obfuscation, recall@1%FPR, AUC, percentiles, escalation), a fake detector over HTTP, the spawn path, the invalid, mismatched-id, HTTP-500 and unreachable cases (exit 4, no files written), compare with flipped samples, and usage errors.
+- Next: tier 0 normalization and tier 1 heuristics, with a cascade API that respects `deadline_ms`.
+
 ## 2026-12-20: M3 task 1, corpus v0 and split assignment
 - `bench/corpus/synthetic-v0.jsonl` holds 300 samples from 62 seed families, generated deterministically by `bench/runner/src/gen/` (`corpus gen`).
   - 150 injections, 15 per class. A5–A7 are tool descriptions. A8 has five obfuscation types, including Hinglish. A9 splits payloads across JSON fields, pages and variables, with one span per fragment.

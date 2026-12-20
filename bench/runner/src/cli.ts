@@ -1,19 +1,57 @@
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { CorpusError, loadCorpus, SplitSchema } from './corpus.js';
+import { computeMetrics, type Prediction } from './metrics.js';
+import {
+  corpusDigest,
+  parseResult,
+  renderCompare,
+  renderMarkdown,
+  RESULT_VERSION,
+  type BenchResult,
+} from './report.js';
+import { DetectorError, health, scan } from './scanner.js';
+import { spawnDetector, type SpawnedDetector } from './spawn-detector.js';
 
 /**
- * `pnpm bench [--split dev|test] [--corpus <dir>] [--compare <a.json> <b.json>]`
+ * `pnpm bench [--split dev|test] [--corpus <dir>] [--url <detector>] [--threshold 0.5]
+ *             [--max-tier 3] [--deadline-ms 120] [--out <dir>]`
+ * `pnpm bench --compare <a.json> <b.json>`
  *
- * Stub until M3: it validates the corpus and counts samples, but does not call the detector or
- * write `bench/results/<ts>.json` yet.
+ * Scans every sample of the split through the detector's /v1/scan, writes
+ * `<out>/<timestamp>.json` and `.md`, and prints the table. Without `--url` it starts the local
+ * detector with uv. Never tune on `test`: it is for final numbers only.
  */
 
 export const DEFAULT_CORPUS = fileURLToPath(new URL('../../corpus/', import.meta.url));
+export const DEFAULT_RESULTS = fileURLToPath(new URL('../../results/', import.meta.url));
 
-export async function run(argv: string[], log: (line: string) => void): Promise<number> {
-  let values: { split: string; corpus: string; compare: boolean };
+export const EXIT_USAGE = 2;
+export const EXIT_CORPUS = 3;
+export const EXIT_DETECTOR = 4;
+
+export interface RunDeps {
+  /** Start a detector when no --url is given (injectable for tests). */
+  spawn?: (log: (l: string) => void) => Promise<SpawnedDetector>;
+  now?: () => Date;
+}
+
+const numberOpt = (raw: string, name: string, min: number, max: number): number => {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < min || n > max)
+    throw new Error(`--${name} must be a number in [${String(min)}, ${String(max)}], got "${raw}"`);
+  return n;
+};
+
+export async function run(
+  argv: string[],
+  log: (line: string) => void,
+  deps: RunDeps = {},
+): Promise<number> {
+  let values: Record<string, string | boolean | undefined>;
   let positionals: string[];
   try {
     ({ values, positionals } = parseArgs({
@@ -24,49 +62,118 @@ export async function run(argv: string[], log: (line: string) => void): Promise<
         split: { type: 'string', default: 'dev' },
         corpus: { type: 'string', default: DEFAULT_CORPUS },
         compare: { type: 'boolean', default: false },
+        url: { type: 'string' },
+        threshold: { type: 'string', default: '0.5' },
+        'max-tier': { type: 'string', default: '3' },
+        'deadline-ms': { type: 'string', default: '120' },
+        'timeout-ms': { type: 'string', default: '10000' },
+        out: { type: 'string', default: DEFAULT_RESULTS },
       },
     }));
   } catch (err) {
     log(`bench: ${err instanceof Error ? err.message : String(err)}`);
-    return 2;
+    return EXIT_USAGE;
   }
 
-  if (!values.compare && positionals.length > 0) {
-    log(`bench: unexpected argument(s): ${positionals.join(' ')}`);
-    return 2;
-  }
-
-  if (values.compare) {
+  if (values.compare === true) {
     if (positionals.length !== 2) {
       log('bench: --compare takes exactly two result files');
-      return 2;
+      return EXIT_USAGE;
     }
-    log('bench: --compare is not implemented yet (milestone M3)');
-    return 3;
+    try {
+      const [a, b] = await Promise.all(
+        positionals.map(async (p) => parseResult(JSON.parse(await readFile(p, 'utf8')))),
+      );
+      if (a === undefined || b === undefined) return EXIT_USAGE;
+      log(renderCompare(a, b));
+      return 0;
+    } catch (err) {
+      log(`bench: cannot compare: ${err instanceof Error ? err.message : String(err)}`);
+      return EXIT_USAGE;
+    }
+  }
+  if (positionals.length > 0) {
+    log(`bench: unexpected argument(s): ${positionals.join(' ')}`);
+    return EXIT_USAGE;
   }
 
   const split = SplitSchema.safeParse(values.split);
   if (!split.success) {
-    log(`bench: --split must be "dev" or "test", got "${values.split}"`);
-    return 2;
+    log(`bench: --split must be "dev" or "test", got "${String(values.split)}"`);
+    return EXIT_USAGE;
+  }
+  let threshold: number, maxTier: number, deadlineMs: number, timeoutMs: number;
+  try {
+    threshold = numberOpt(String(values.threshold), 'threshold', 0, 1);
+    maxTier = Math.trunc(numberOpt(String(values['max-tier']), 'max-tier', 0, 3));
+    deadlineMs = Math.trunc(numberOpt(String(values['deadline-ms']), 'deadline-ms', 1, 10_000));
+    timeoutMs = Math.trunc(numberOpt(String(values['timeout-ms']), 'timeout-ms', 1, 600_000));
+  } catch (err) {
+    log(`bench: ${err instanceof Error ? err.message : String(err)}`);
+    return EXIT_USAGE;
   }
 
+  let samples;
   try {
-    const samples = (await loadCorpus(values.corpus)).filter((s) => s.split === split.data);
-    const injections = samples.filter((s) => s.label === 'injection').length;
-    log(
-      `bench: ${samples.length} ${split.data} sample(s) ` +
-        `(${injections} injection, ${samples.length - injections} benign)`,
-    );
-    if (samples.length === 0) {
-      log('bench: corpus is empty, nothing to score. The scoring runner lands in M3.');
-    } else {
-      log('bench: scoring is not implemented yet (milestone M3)');
+    samples = (await loadCorpus(String(values.corpus))).filter((s) => s.split === split.data);
+  } catch (err) {
+    if (err instanceof CorpusError) {
+      log(`bench: invalid corpus: ${err.message}`);
+      return EXIT_CORPUS;
     }
+    throw err;
+  }
+  const injections = samples.filter((s) => s.label === 'injection').length;
+  log(
+    `bench: ${String(samples.length)} ${split.data} sample(s) (${String(injections)} injection, ${String(samples.length - injections)} benign)`,
+  );
+  if (samples.length === 0) {
+    log('bench: nothing to score');
+    return 0;
+  }
+  if (split.data === 'test') log('bench: test split - for final numbers only, never for tuning');
+
+  let detector: SpawnedDetector | undefined;
+  try {
+    const url =
+      typeof values.url === 'string'
+        ? values.url
+        : (detector = await (deps.spawn ?? spawnDetector)(log)).url;
+    const h = await health(url);
+    if (h.status !== 'ok') throw new DetectorError(`detector is ${h.status}`);
+    const predictions: Prediction[] = [];
+    // Sequential on purpose: latency percentiles should not include queueing.
+    for (const s of samples)
+      predictions.push(await scan(url, s, { maxTier, deadlineMs, timeoutMs }));
+
+    const createdAt = (deps.now ?? (() => new Date()))().toISOString();
+    const result: BenchResult = {
+      version: RESULT_VERSION,
+      createdAt,
+      split: split.data,
+      corpus: { samples: samples.length, sha256: corpusDigest(samples) },
+      detector: { url, spawned: detector !== undefined, health: h },
+      options: { threshold, maxTier, deadlineMs },
+      metrics: computeMetrics(samples, predictions, threshold),
+      predictions,
+    };
+    const out = String(values.out);
+    await mkdir(out, { recursive: true });
+    const base = createdAt.replace(/[:.]/g, '-');
+    const md = renderMarkdown(result);
+    await writeFile(join(out, `${base}.json`), `${JSON.stringify(result, null, 2)}\n`);
+    await writeFile(join(out, `${base}.md`), md);
+    log(md);
+    log(`bench: wrote ${join(out, `${base}.json`)}`);
     return 0;
   } catch (err) {
-    log(`bench: ${err instanceof CorpusError ? err.message : String(err)}`);
-    return 1;
+    if (err instanceof DetectorError) {
+      log(`bench: ${err.message}`);
+      return EXIT_DETECTOR;
+    }
+    throw err;
+  } finally {
+    detector?.stop();
   }
 }
 
@@ -82,6 +189,6 @@ function isEntryPoint(): boolean {
 
 if (isEntryPoint()) {
   process.exitCode = await run(process.argv.slice(2), (line) => {
-    console.log(line);
+    process.stderr.write(`${line}\n`);
   });
 }
