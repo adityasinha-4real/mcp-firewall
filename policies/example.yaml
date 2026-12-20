@@ -1,0 +1,57 @@
+# mcp-firewall policy (example). Copy to ./mcp-firewall.yaml
+version: 1
+
+detector:
+  url: http://127.0.0.1:8787
+  max_tier: 3
+  deadline_ms: 120
+  on_detector_failure: block        # block | annotate | allow
+  thresholds:                       # score -> action for inbound content
+    annotate: 0.5
+    redact: 0.75
+    block: 0.92
+
+audit:
+  db: ./data/audit.db
+  log_payloads: redacted            # none | redacted | full (full = local debugging only)
+
+pinning:
+  mode: alert                       # off | alert | block
+  store: ./data/audit.db
+
+servers:
+  filesystem:
+    command: npx
+    args: ["-y", "@modelcontextprotocol/server-filesystem", "~/projects"]
+    tools:
+      read_file:
+        action: allow
+        args:
+          path:
+            deny_globs: ["**/.ssh/**", "**/.env*", "**/*.pem", "**/.aws/**"]
+      write_file:
+        action: require_approval
+        rate_limit: { per_minute: 10 }
+      "*":
+        action: allow
+
+  fetch:
+    command: uvx
+    args: ["mcp-server-fetch"]
+    tools:
+      fetch:
+        action: allow
+        args:
+          url:
+            deny_hosts: ["169.254.169.254", "localhost", "127.0.0.1"]   # SSRF
+        inbound:
+          scan: true
+          min_action: annotate      # always annotate web content, even if score is low
+
+  github:
+    command: npx
+    args: ["-y", "@modelcontextprotocol/server-github"]
+    tools:
+      create_or_update_file: { action: require_approval }
+      push_files: { action: require_approval }
+      "*": { action: allow }

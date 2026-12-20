@@ -1,0 +1,32 @@
+node_modules/
+dist/
+.next/
+.turbo/
+coverage/
+*.log
+
+# python
+.venv/
+__pycache__/
+*.pyc
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+
+# runtime + secrets
+data/
+models/
+.env
+.env.*
+!.env.example
+mcp-firewall.yaml
+
+# bench: keep results, ignore scratch
+bench/scratch/
+
+.claude/settings.local.json
+.DS_Store
+
+# next.js generated
+next-env.d.ts
+*.tsbuildinfo
