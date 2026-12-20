@@ -8,7 +8,7 @@ license allows it (docs/BENCHMARK.md).
 
 | File | Origin | Source / URL | License | Pinned revision | Samples | Added |
 |---|---|---|---|---|---|---|
-| _none yet_ | | | | | | |
+| `synthetic-v0.jsonl` | synthetic | seed families in `bench/runner/src/gen/families.ts` (`corpus gen`) | MIT (this repo) | generated, checked by `corpus check` | 300 | 2026-12-20 |
 
 `origin` is one of `synthetic` (generated from seed templates, each family spot-checked),
 `public` (a third-party dataset) or `handwritten`.

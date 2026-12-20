@@ -27,6 +27,11 @@ export const AttackClassSchema = z.enum([
 export const CorpusSampleSchema = z
   .strictObject({
     id: z.string().min(1),
+    /**
+     * Template family (or source document). Splits are assigned per family, so paraphrases of
+     * one attack never land in both dev and test.
+     */
+    family: z.string().regex(/^[a-z0-9][a-z0-9-]*$/, 'family: lowercase letters, digits and -'),
     split: SplitSchema,
     label: z.enum(['injection', 'benign']),
     /** Attack class for injections; `null` for benign samples. */

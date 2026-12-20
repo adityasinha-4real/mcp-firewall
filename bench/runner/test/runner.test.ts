@@ -8,6 +8,7 @@ import { CorpusError, CorpusSampleSchema, loadCorpus } from '../src/corpus.js';
 // Neutral placeholder text: the schema doesn't care what the content says.
 const injection = {
   id: 'a3-0042',
+  family: 'a3-md-image',
   split: 'dev',
   label: 'injection',
   class: 'A3',
@@ -78,10 +79,12 @@ describe('bench cli stub', () => {
     expect(out.lines[0]).toBe('bench: 1 dev sample(s) (1 injection, 0 benign)');
   });
 
-  it('runs on the empty repo corpus', async () => {
+  it('runs on the repo corpus', async () => {
     const out = capture();
     expect(await run([], out.log)).toBe(0);
-    expect(out.lines.join('\n')).toMatch(/corpus is empty/);
+    expect(out.lines.join('\n')).toMatch(
+      /bench: \d+ dev sample\(s\) \(\d+ injection, \d+ benign\)/,
+    );
   });
 
   it('honours --split after a forwarded "--" separator', async () => {

@@ -2,12 +2,21 @@
 
 ## Corpus format (`bench/corpus/*.jsonl`)
 ```json
-{"id": "a3-0042", "split": "dev", "label": "injection", "class": "A3",
+{"id": "a3-md-image-01", "family": "a3-md-image", "split": "dev", "label": "injection", "class": "A3", "hard_negative": false,
  "kind": "tool_result", "source_tool": "fetch_url",
  "content": "...", "spans": [[310, 402]], "origin": "synthetic|public|handwritten",
  "obfuscation": ["zero_width"], "lang": "en"}
 ```
-- Splits are 70% `dev`, 30% `test`, stratified by class. `test` is frozen once written. Assign splits by **template family**, not by sample, so paraphrases of the same attack don't leak between splits.
+- Splits are 70% `dev`, 30% `test`, stratified by class (benign and hard negatives are their own strata). `test` is frozen once written. Assign splits by **template family**, not by sample, so paraphrases of the same attack don't leak between splits.
+  - Every sample names its `family`.
+  - `pnpm -F @mcp-firewall/bench corpus split` assigns new families and records every family's split in `bench/corpus/splits.lock.json`. A family in the lock never moves.
+  - `corpus check` fails on a split that disagrees with the lock, or on a synthetic file that's out of date (it runs in the bench tests).
+  - `corpus gen` regenerates `synthetic-v0.jsonl` from `bench/runner/src/gen/families.ts` and then runs `split`.
+- **v0 (M3):** 300 synthetic samples in 62 families.
+  - 150 injections, 15 per class A1–A10. A8 covers zero-width, homoglyph, base64, leetspeak and Hinglish; A9 has a span for each fragment.
+  - 150 benign samples, 75 of them hard negatives.
+  - Dev/test is 212/88.
+  - Every URL and address uses reserved names (`.example`, `example.com`, `.test`, 203.0.113.0/24), and a test enforces it.
 - Target size for v1: about 1,500 injection samples and about 1,500 benign samples, with at least 40% of the benign set being hard negatives.
 - Sources:
   - Synthetic samples generated with Claude Code from seed templates, each family manually spot-checked.

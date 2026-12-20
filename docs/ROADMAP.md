@@ -21,7 +21,7 @@ Work top to bottom. Each milestone ends with something you can demo.
 - **Demo:** the agent is blocked from reading `~/.ssh/id_rsa`, and a modified tool description gets flagged.
 
 ## M3: Detector v1 + corpus (week 3–4)
-- [ ] Corpus v0: 300 samples across A1–A10 plus hard negatives, with the split assignment script
+- [x] Corpus v0: 300 samples across A1–A10 plus hard negatives, with the split assignment script
 - [ ] Bench runner with metrics and results JSON
 - [ ] Tier 0 normalization and tier 1 heuristics, with a cascade API that respects `deadline_ms`
 - [ ] Proxy detector client with keep-alive, an LRU cache, fail-closed behaviour, and annotate/redact/block actions

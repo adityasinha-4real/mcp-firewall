@@ -2,6 +2,21 @@
 
 Newest first. One entry per working session or loop iteration: what changed, what's verified, what's next.
 
+## 2026-12-20: M3 task 1, corpus v0 and split assignment
+- `bench/corpus/synthetic-v0.jsonl` holds 300 samples from 62 seed families, generated deterministically by `bench/runner/src/gen/` (`corpus gen`).
+  - 150 injections, 15 per class. A5–A7 are tool descriptions. A8 has five obfuscation types, including Hinglish. A9 splits payloads across JSON fields, pages and variables, with one span per fragment.
+  - 150 benign samples: 75 plain (listings, API JSON, git, CI output, docs, logs, code, benign tool descriptions, some with "IMPORTANT" usage notes) and 75 hard negatives (security blogs and advisories, training quizzes, imperative READMEs and runbooks, code with ignore/system/exec, polite and managerial emails, ToS and privacy pages).
+- Split assignment (`src/split.ts`, `corpus split`):
+  - Per family and stratified, aiming for 70% dev by sample count, with at least one test family per stratum.
+  - Families are ordered by a stable hash.
+  - `splits.lock.json` freezes every family, so test never moves.
+  - `corpus check` catches drift.
+- Schema: `family` is now required. `docs/BENCHMARK.md` and `SOURCES.md` are updated.
+- Spot-checked one sample per family: spans cover exactly the injected text, and hard negatives read as benign.
+- Tests: 28 in bench. They cover counts, spans, obfuscation present, reserved hosts only, split ratio, lock respected, mixed-stratum families rejected, and the check passing and catching drift.
+- Noticed: an untracked `bench/corpus/synced/` directory appeared and disappeared on its own. Not created by this repo's tooling, so I left it alone.
+- Next: the bench runner with metrics and results JSON.
+
 ## 2026-12-20: M2 task 4, tool pinning (M2 complete)
 - `pinning/canonical.ts`: canonical JSON (sorted keys, ECMAScript numbers) and `toolDigest`, the sha256 of the definition without `_meta`.
 - `pinning/store.ts`: SQLite `pins` table. Its DDL is shared with the audit schema, plus an in-memory store for tests. `pinning/pins.ts`: `PinChecker` (trust on first use).

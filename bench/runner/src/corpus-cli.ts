@@ -1,0 +1,176 @@
+import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { z } from 'zod';
+import {
+  CorpusSampleSchema,
+  loadCorpus,
+  SplitSchema,
+  type CorpusSample,
+  type Split,
+} from './corpus.js';
+import { generateSynthetic } from './gen/generate.js';
+import { assignSplits, stratumOf, withSplits, type SplitLock } from './split.js';
+
+/**
+ * `pnpm -F @mcp-firewall/bench corpus <gen|split|check> [--corpus <dir>]`
+ *
+ * - gen:   regenerate `synthetic-v0.jsonl` from the seed families, then assign splits.
+ * - split: assign splits to every family in the corpus; families in `splits.lock.json` never move.
+ * - check: fail if a sample's split disagrees with the lock, a family is missing from the lock,
+ *          or the synthetic file is out of date.
+ */
+
+export const SYNTHETIC_FILE = 'synthetic-v0.jsonl';
+export const LOCK_FILE = 'splits.lock.json';
+
+const LockFileSchema = z.strictObject({
+  note: z.string(),
+  families: z.record(z.string(), SplitSchema),
+});
+
+async function readLock(dir: string): Promise<SplitLock> {
+  try {
+    return LockFileSchema.parse(JSON.parse(await readFile(join(dir, LOCK_FILE), 'utf8'))).families;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return {};
+    throw err;
+  }
+}
+
+async function writeLock(dir: string, families: Record<string, Split>): Promise<void> {
+  const sorted = Object.fromEntries(Object.entries(families).sort(([a], [b]) => (a < b ? -1 : 1)));
+  const body = {
+    note: 'Split per template family. Families listed here never change split; test is frozen. Written by `corpus split`.',
+    families: sorted,
+  };
+  await writeFile(join(dir, LOCK_FILE), `${JSON.stringify(body, null, 2)}\n`);
+}
+
+const serialize = (samples: readonly CorpusSample[]): string =>
+  samples.map((s) => JSON.stringify(s)).join('\n') + '\n';
+
+/** Rewrite the `split` field in place in every corpus file, keeping each line's key order. */
+async function applySplits(dir: string, splits: Readonly<Record<string, Split>>): Promise<number> {
+  let changed = 0;
+  for (const file of (await readdir(dir)).filter((f) => f.endsWith('.jsonl')).sort()) {
+    const lines = (await readFile(join(dir, file), 'utf8'))
+      .split(/\r?\n/)
+      .filter((l) => l.trim() !== '');
+    const out = lines.map((line) => {
+      const obj = JSON.parse(line) as Record<string, unknown>;
+      const split = splits[String(obj.family)];
+      if (split !== undefined && obj.split !== split) {
+        obj.split = split;
+        changed++;
+      }
+      return JSON.stringify(obj);
+    });
+    await writeFile(join(dir, file), `${out.join('\n')}\n`);
+  }
+  return changed;
+}
+
+function summary(samples: readonly CorpusSample[]): string[] {
+  const strata = new Map<string, { dev: number; test: number; families: Set<string> }>();
+  for (const s of samples) {
+    const k = stratumOf(s);
+    const e = strata.get(k) ?? { dev: 0, test: 0, families: new Set<string>() };
+    e[s.split] += 1;
+    e.families.add(s.family);
+    strata.set(k, e);
+  }
+  const order = (k: string): number =>
+    k.startsWith('A') ? Number(k.slice(1)) : k === 'benign' ? 100 : 101;
+  return [...strata.entries()]
+    .sort(([a], [b]) => order(a) - order(b))
+    .map(
+      ([k, e]) =>
+        `${k.padEnd(14)} ${String(e.dev + e.test).padStart(4)} samples  dev ${String(e.dev).padStart(3)}  test ${String(e.test).padStart(3)}  families ${String(e.families.size)}`,
+    );
+}
+
+export async function corpusCommand(
+  argv: string[],
+  dir: string,
+  log: (l: string) => void,
+): Promise<number> {
+  const cmd = argv[0];
+  if (cmd === 'gen') {
+    const lock = await readLock(dir);
+    const synthetic = generateSynthetic().map((s) => ({ ...s, split: lock[s.family] ?? s.split }));
+    for (const s of synthetic) CorpusSampleSchema.parse(s);
+    await writeFile(join(dir, SYNTHETIC_FILE), serialize(synthetic));
+    log(`corpus: wrote ${String(synthetic.length)} samples to ${SYNTHETIC_FILE}`);
+    return corpusCommand(['split'], dir, log);
+  }
+  if (cmd === 'split') {
+    const samples = await loadCorpus(dir);
+    const lock = await readLock(dir);
+    const splits = assignSplits(samples, lock);
+    const changed = await applySplits(dir, splits);
+    await writeLock(dir, splits);
+    log(
+      `corpus: ${String(changed)} sample split(s) updated, ${String(Object.keys(splits).length)} families locked`,
+    );
+    for (const line of summary(withSplits(samples, splits))) log(`  ${line}`);
+    return 0;
+  }
+  if (cmd === 'check') {
+    const samples = await loadCorpus(dir);
+    const lock = await readLock(dir);
+    const problems: string[] = [];
+    for (const s of samples) {
+      const locked = lock[s.family];
+      if (locked === undefined)
+        problems.push(`${s.id}: family ${s.family} is not in ${LOCK_FILE} (run corpus split)`);
+      else if (locked !== s.split)
+        problems.push(`${s.id}: split ${s.split} but ${s.family} is locked to ${locked}`);
+    }
+    const expected = serialize(
+      generateSynthetic().map((s) => ({ ...s, split: lock[s.family] ?? s.split })),
+    );
+    let actual = '';
+    try {
+      actual = await readFile(join(dir, SYNTHETIC_FILE), 'utf8');
+    } catch {
+      problems.push(`${SYNTHETIC_FILE} is missing (run corpus gen)`);
+    }
+    if (actual !== '' && actual.replace(/\r\n/g, '\n') !== expected) {
+      problems.push(`${SYNTHETIC_FILE} is out of date with src/gen/families.ts (run corpus gen)`);
+    }
+    for (const p of problems.slice(0, 20)) log(`corpus: ${p}`);
+    if (problems.length > 0) return 1;
+    log(`corpus: ok, ${String(samples.length)} samples`);
+    for (const line of summary(samples)) log(`  ${line}`);
+    return 0;
+  }
+  log('usage: corpus <gen|split|check>');
+  return 2;
+}
+
+function isEntryPoint(): boolean {
+  const entry = process.argv[1];
+  if (entry === undefined) return false;
+  try {
+    return realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (isEntryPoint()) {
+  const args = process.argv.slice(2);
+  const rest = args[0] === '--' ? args.slice(1) : args;
+  const at = rest.indexOf('--corpus');
+  const dir =
+    at >= 0 ? (rest[at + 1] ?? '') : fileURLToPath(new URL('../../corpus/', import.meta.url));
+  process.exitCode = await corpusCommand(
+    rest.filter((_, i) => at < 0 || (i !== at && i !== at + 1)),
+    dir,
+    (l) => {
+      process.stderr.write(`${l}\n`);
+    },
+  );
+}
