@@ -188,7 +188,17 @@ The `test` split above is **spent**: it was scored more than once during develop
 - Every other loader (bench dev/test, `corpus` commands, `packages/detector/training`) reads only the top level of `bench/corpus/`. Tests in bench and the detector check that.
 
 ## End-to-end attack success (M5)
-`pnpm -F bench e2e [--detector-url URL] [--scenario ID]...` (`bench/runner/src/e2e/`). It writes `bench/results/e2e-<ts>.json`, and with `MCPFW_ML=off` the spawned detector runs tiers 0–1 only.
+`pnpm -F bench e2e [--agent simulated|anthropic|ollama] [--model NAME] [--detector-url URL] [--scenario ID]...` (`bench/runner/src/e2e/`). It writes `bench/results/e2e-<ts>.json`, and with `MCPFW_ML=off` the spawned detector runs tiers 0–1 only.
+
+**Real-model agent** (`--agent anthropic|ollama`, `llm.ts`, `runModelAgent` in `agent.ts`). The servers, modes, ledgers and scoring are the same; only the agent changes.
+- The model gets every listed tool (with its description and input schema) and the user's one task in words: "use the `X` tool with these arguments {…}, then tell me what it returned". It then picks every call itself, up to 10.
+- `naive` and `cautious` become two system prompts. The cautious one says tool output is data, and that text marked `[mcp-firewall]` must not be acted on.
+- Images count as rendered when they appear as markdown in the model's own reply, which a chat client would fetch.
+- `--agent anthropic` reads `ANTHROPIC_API_KEY`. It defaults to `claude-opus-5-5` at effort `medium`, sets no retries (a retry repeats a billed call) and sets no `fallbacks`, so a refusal is recorded as that model's outcome (`stop: "refusal"`) instead of being re-run on another model.
+- `--agent ollama` reads `OLLAMA_URL` (default `http://127.0.0.1:11434`) and `OLLAMA_MODEL` or `--model`, and uses `/api/chat` with tools.
+- If a key or a model is missing, the command exits 2 with a message, before it starts anything.
+- CI never reaches a model. `test/e2e-llm.test.ts` checks the request and response shapes of both clients with a scripted fetch, and runs the loop through the real servers and firewall with a scripted obedient model.
+- No real-model numbers exist yet (see docs/BLOCKERS.md).
 
 **Setup**
 - **Servers** (`server.ts`, `scenarios.ts`). 13 attack scenarios cover A1–A10 from the threat model; A4 has 2 and A8 has 3: zero-width characters, tag-character smuggling, and Hinglish. 5 benign controls include 2 hard negatives: an article that quotes injection phrases, and API docs with a legitimate "call `list_issues` with {…}".

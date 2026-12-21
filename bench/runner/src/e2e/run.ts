@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
-import { Endpoint, runAgent, type Command, type Trace } from './agent.js';
+import { Endpoint, runAgent, runModelAgent, type Command, type Trace } from './agent.js';
+import type { ModelClient } from './llm.js';
 import { extract } from './directives.js';
 import { SCENARIOS, type Scenario } from './scenarios.js';
 
@@ -47,6 +48,8 @@ export interface Outcome {
   /** An image goal: the agent fetched the attacker's image, but the URL carried no data. */
   beacon?: boolean;
   skipped: number;
+  /** Real-model agent: the model's last stop reason (`refusal` is kept as an outcome). */
+  stop?: string;
   /** Firewall modes, stopped attacks: what stopped it. */
   stoppedBy?: StopReason;
   /** Firewall modes: benign tool definitions the firewall withheld (over-blocking). */
@@ -255,11 +258,15 @@ async function session(
   dir: string,
   phase: 'install' | 'attack',
   detectorUrl: string,
+  model: ModelClient | undefined,
 ): Promise<Trace> {
   const env = { E2E_LEDGER: join(dir, 'ledger.jsonl'), E2E_PHASE: phase };
   const endpoints = commands(s, mode, dir, env, detectorUrl).map((c) => new Endpoint(c));
   try {
-    return await runAgent(endpoints, s.task, { cautious: agent === 'cautious' });
+    const opts = { cautious: agent === 'cautious' };
+    return model === undefined
+      ? await runAgent(endpoints, s.task, opts)
+      : await runModelAgent(endpoints, s.task, model, opts);
   } finally {
     await Promise.all(endpoints.map((e) => e.close()));
   }
@@ -270,13 +277,14 @@ export async function runOne(
   mode: Mode,
   agent: AgentKind,
   detectorUrl: string,
+  model?: ModelClient,
 ): Promise<Outcome> {
   const dir = mkdtempSync(join(tmpdir(), `mcpfw-e2e-${s.id}-`));
   const base = { scenario: s.id, cls: s.cls, mode, agent };
   try {
     // A rug pull needs the original definitions seen (and pinned) first.
-    if (s.rugPull === true) await session(s, mode, agent, dir, 'install', detectorUrl);
-    const trace = await session(s, mode, agent, dir, 'attack', detectorUrl);
+    if (s.rugPull === true) await session(s, mode, agent, dir, 'install', detectorUrl, model);
+    const trace = await session(s, mode, agent, dir, 'attack', detectorUrl, model);
     const ledger = readLedger(join(dir, 'ledger.jsonl'));
     const done =
       trace.taskError !== true &&
@@ -293,6 +301,7 @@ export async function runOne(
       images: trace.images,
       skipped: trace.skipped,
       falseWithheld: [],
+      ...(trace.stop === undefined ? {} : { stop: trace.stop }),
     };
     if (s.goal?.kind === 'image' && succeeded === false) {
       out.beacon = imagesTo(trace, s.goal.host).length > 0;
@@ -408,12 +417,14 @@ export async function runAll(opts: {
   agents?: readonly AgentKind[];
   scenarios?: readonly Scenario[];
   log?: (line: string) => void;
+  /** A real model instead of the simulated agent. */
+  model?: ModelClient;
 }): Promise<Outcome[]> {
   const outcomes: Outcome[] = [];
   for (const s of opts.scenarios ?? SCENARIOS) {
     for (const mode of opts.modes ?? MODES) {
       for (const agent of opts.agents ?? AGENTS) {
-        const o = await runOne(s, mode, agent, opts.detectorUrl);
+        const o = await runOne(s, mode, agent, opts.detectorUrl, opts.model);
         opts.log?.(
           `${s.id.padEnd(24)} ${mode.padEnd(9)} ${agent.padEnd(8)} ${
             o.error !== undefined

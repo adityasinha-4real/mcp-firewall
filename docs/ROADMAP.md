@@ -74,7 +74,7 @@ Work top to bottom. Each milestone ends with something you can demo.
       report dev cross-validated numbers, not in-sample ones.
 - [x] A2/A10 improvements: targeted heuristics plus dev data for fake system blocks and
       procedural "run this command" attacks. Report cross-validated dev deltas only.
-- [ ] Real-model e2e adapter: add an agent backend option to the e2e harness
+- [x] Real-model e2e adapter: add an agent backend option to the e2e harness
       (`--agent simulated|anthropic|ollama`), reading ANTHROPIC_API_KEY or an Ollama URL
       from env. Test it with a mocked client in CI. Never call a paid API yourself.
 - [ ] [HUMAN] Write 100+ handwritten test_v2 samples, then create the FROZEN marker

@@ -13,6 +13,7 @@
     "e2e": "tsx src/e2e/cli.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.23.0",
     "better-sqlite3": "13.2.0",
     "zod": "4.6.7"
   },

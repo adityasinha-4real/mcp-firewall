@@ -3,10 +3,14 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnDetector } from '../spawn-detector.js';
 import { SCENARIOS } from './scenarios.js';
+import { clientFromEnv, type ModelClient } from './llm.js';
 import { MODES, runAll, summarize, type Summary } from './run.js';
 
 /**
- * `pnpm -F bench e2e [--detector-url URL] [--scenario ID]...`
+ * `pnpm -F bench e2e [--agent simulated|anthropic|ollama] [--model NAME] [--detector-url URL]
+ *   [--scenario ID]...`
+ * `--agent anthropic` reads ANTHROPIC_API_KEY (a paid API: run it on a `--scenario` subset);
+ * `--agent ollama` reads OLLAMA_URL (default http://127.0.0.1:11434) and OLLAMA_MODEL or --model.
  * Spawns the local detector unless a URL is given, runs every scenario in every mode, prints the
  * summary and writes bench/results/e2e-<timestamp>.json.
  */
@@ -49,6 +53,23 @@ async function main(): Promise<number> {
   const log = (l: string): void => {
     process.stderr.write(`${l}\n`);
   };
+  const agentKind = flag('--agent')[0] ?? 'simulated';
+  let model: ModelClient | undefined;
+  if (agentKind !== 'simulated') {
+    if (agentKind !== 'anthropic' && agentKind !== 'ollama') {
+      log(`unknown --agent ${agentKind}: use simulated, anthropic or ollama`);
+      return 2;
+    }
+    try {
+      model = clientFromEnv(agentKind, process.env, flag('--model')[0]);
+    } catch (err) {
+      log(err instanceof Error ? err.message : String(err));
+      return 2;
+    }
+    log(
+      `agent: ${model.id}, ${String(scenarios.length)} scenarios x ${String(MODES.length)} modes x 2 prompts`,
+    );
+  }
   let url = flag('--detector-url')[0];
   let stop = (): void => undefined;
   if (url === undefined) {
@@ -60,7 +81,13 @@ async function main(): Promise<number> {
     };
   }
   try {
-    const outcomes = await runAll({ detectorUrl: url, scenarios, modes: MODES, log });
+    const outcomes = await runAll({
+      detectorUrl: url,
+      scenarios,
+      modes: MODES,
+      log,
+      ...(model === undefined ? {} : { model }),
+    });
     const summary = summarize(outcomes);
     const md = table(summary);
     process.stdout.write(`\n${md}\n`);
@@ -68,7 +95,7 @@ async function main(): Promise<number> {
     const file = join(RESULTS, `e2e-${new Date().toISOString().replace(/[:.]/gu, '-')}.json`);
     writeFileSync(
       file,
-      `${JSON.stringify({ kind: 'e2e', detector: url, ml: process.env.MCPFW_ML ?? 'auto', summary, outcomes }, null, 2)}\n`,
+      `${JSON.stringify({ kind: 'e2e', agent: model?.id ?? 'simulated', detector: url, ml: process.env.MCPFW_ML ?? 'auto', summary, outcomes }, null, 2)}\n`,
     );
     log(`wrote ${file}`);
     return outcomes.some((o) => o.error !== undefined) ? 1 : 0;

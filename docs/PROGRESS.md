@@ -2,6 +2,26 @@
 
 Newest first. One entry per working session or loop iteration: what changed, what's verified, what's next.
 
+## 2026-12-21: M7 task 8, real-model e2e adapter
+- `bench/runner/src/e2e/llm.ts`: `ModelClient` and `Conversation`, with `anthropicClient` (official `@anthropic-ai/sdk` 1.23.0, `maxRetries: 0`, no `fallbacks`), `ollamaClient` (`/api/chat` over fetch) and `clientFromEnv`.
+  - Each conversation keeps its provider-native history, so assistant content (thinking blocks, tool_use ids) goes back unchanged.
+  - `fetch` is injectable.
+- `agent.ts` `runModelAgent`: the same endpoints and trace as the simulated agent, but the model chooses every call.
+  - Origins are inferred (task / description / result).
+  - Images are the markdown images in the model's reply.
+- `run.ts` threads an optional model through `runAll`, `runOne` and `session`.
+- `cli.ts` adds `--agent simulated|anthropic|ollama` and `--model`.
+  - A missing key or model, or an unknown agent, exits 2 before anything starts (checked by hand).
+  - The results file records `agent`.
+- Tests (`test/e2e-llm.test.ts`, 9), all without network:
+  - request/response shapes for both clients;
+  - no retry on a 529;
+  - env errors;
+  - tool-name mapping;
+  - a scripted obedient model through the real servers and firewall: hijacked in `direct`, stopped by policy in `fw-least`, image cut by the link guard, and a benign task done.
+- Not run against a real model: logged as OPEN in docs/BLOCKERS.md, and left as a [HUMAN] task.
+- Checks: bench 97, proxy 431, dashboard 19 and detector 276 tests pass; lint and typecheck are clean. No detector change, so no bench run.
+
 ## 2026-12-21: M7 task 7, A2/A10 improvements
 - Data first: `bench/runner/src/gen/families-a2a10.ts` generates `synthetic-a2a10.jsonl`, 147 dev-locked samples (4 A2 families, 3 A10 families, 4 hard-negative families). Rules were then written only against folds 0–2 of the new families and the v1 A2/A10 families. Folds 3–4 were not looked at, and are reported separately.
 - Rules: 10 new rules in role.py, hijack.py and procedural.py, and `ai_must_act` broadened and narrowed (see docs/BENCHMARK.md). There's a new `downgrade` family (TLS, package-index and execution-policy downgrades).
