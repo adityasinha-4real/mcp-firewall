@@ -2,6 +2,16 @@
 
 Newest first. One entry per working session or loop iteration: what changed, what's verified, what's next.
 
+## 2026-12-21: M8 task 1, scan server-initiated requests
+- `Inspector.inspectRequest` scans `sampling/createMessage` and `elicitation/create` before the client sees them. Every string leaf of `params` is scanned, under the `"*"` inbound settings, as the new detector kinds `sampling` and `elicitation`.
+  - **Annotate:** the warning goes at the front of the sampling `systemPrompt` (added if missing) or the elicitation `message`.
+  - **Block:** the proxy answers the server itself, with a JSON-RPC error `-1` for sampling (the spec's "user rejected") or `{"action": "decline"}` for elicitation. The client never sees the request, and the router no longer counts it as pending. In a batch, only that element is answered and removed.
+  - **Redact** follows `redact_fallback`, as tool definitions do. A detector failure follows `on_detector_failure` (default block). `roots/list`, `ping` and notifications still pass unscanned.
+- **Detector API:** `source.kind` accepts `sampling` and `elicitation` (models.py, the proxy client and ARCHITECTURE.md, in this one commit). The cascade doesn't read `kind`, so scores are unchanged and no bench run was needed.
+- **Audit schema v3:** `detections.source` accepts the new kinds. A v2 database is rebuilt in place in one transaction, keeping its rows and index. The dashboard reads v1 to v3 and lists the new sources.
+- One existing test was renamed, not changed: "does not scan requests or notifications from the server" only ever checked a notification. It is now "does not scan notifications from the server".
+- **Tests:** proxy 444 (+11: 10 session tests, 1 migration test), dashboard 19, detector +2 (API kinds). Lint and typecheck are clean. The detector's ML latency test still fails locally because of CPU throttling (BLOCKERS.md).
+
 ## 2026-12-21: CI green after the M7 push; one local-only latency failure
 - CI run 50750953397 on `86db57e`: all four jobs pass (TypeScript, detector, clean install + smoke on Ubuntu and on Windows).
 - The local done-check fails one test, the ML latency test, because this machine is currently about 3× slower across the board. The evidence is in docs/BLOCKERS.md.

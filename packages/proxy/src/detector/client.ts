@@ -14,7 +14,9 @@ import { z } from 'zod';
  * - Long content is scanned in overlapping windows, so a window boundary can't hide a phrase.
  */
 
-export type SourceKind = 'tool_result' | 'tool_description' | 'resource' | 'prompt';
+/** What the text is: `sampling` and `elicitation` are server-initiated requests (M8). */
+export type SourceKind =
+  'tool_result' | 'tool_description' | 'resource' | 'prompt' | 'sampling' | 'elicitation';
 
 export interface ScanInput {
   readonly source: { readonly server: string; readonly tool?: string; readonly kind: SourceKind };

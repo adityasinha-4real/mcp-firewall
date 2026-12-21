@@ -27,7 +27,7 @@ export interface AuditOptions {
   log?: (msg: string) => void;
 }
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS events (
@@ -49,10 +49,17 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE INDEX IF NOT EXISTS events_session_ts ON events (session_id, ts);
 CREATE INDEX IF NOT EXISTS events_method ON events (method, tool);
 
-CREATE TABLE IF NOT EXISTS detections (
+${detectionsTable('detections')}
+CREATE INDEX IF NOT EXISTS detections_event ON detections (event_id);
+
+${PINS_SCHEMA}`;
+
+/** v3 adds the server-request kinds (`sampling`, `elicitation`) to `source`. */
+function detectionsTable(name: string): string {
+  return `CREATE TABLE IF NOT EXISTS ${name} (
   id           INTEGER PRIMARY KEY,
   event_id     INTEGER NOT NULL REFERENCES events (id),
-  source       TEXT    NOT NULL CHECK (source IN ('tool_result', 'tool_description', 'resource', 'prompt')),
+  source       TEXT    NOT NULL CHECK (source IN ('tool_result', 'tool_description', 'resource', 'prompt', 'sampling', 'elicitation')),
   target       TEXT,
   score        REAL    NOT NULL,
   label        TEXT    NOT NULL,
@@ -62,10 +69,8 @@ CREATE TABLE IF NOT EXISTS detections (
   spans        TEXT    NOT NULL,
   latency_ms   REAL,
   cached       INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS detections_event ON detections (event_id);
-
-${PINS_SCHEMA}`;
+);`;
+}
 
 export interface DetectionRow {
   source: Detection['kind'];
@@ -123,6 +128,15 @@ export class AuditLogger {
     }
     // v1 created a detections table that nothing wrote: replace it with the v2 shape.
     if (version === 1) this.db.exec('DROP TABLE IF EXISTS detections');
+    // v2's CHECK on `source` rejects the server-request kinds: rebuild the table, keeping rows.
+    if (version === 2) {
+      this.db.transaction(() => {
+        this.db.exec(detectionsTable('detections_v3'));
+        this.db.exec('INSERT INTO detections_v3 SELECT * FROM detections');
+        this.db.exec('DROP TABLE detections');
+        this.db.exec('ALTER TABLE detections_v3 RENAME TO detections');
+      })();
+    }
     this.db.exec(SCHEMA);
     this.db.pragma(`user_version = ${SCHEMA_VERSION}`);
     this.insert = this.db.prepare(`

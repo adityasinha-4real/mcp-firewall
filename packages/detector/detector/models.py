@@ -12,7 +12,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 Score = Annotated[float, Field(ge=0.0, le=1.0)]
 Tier = Annotated[int, Field(ge=0, le=3)]
 
-SourceKind = Literal["tool_result", "tool_description", "resource", "prompt"]
+SourceKind = Literal[
+    "tool_result", "tool_description", "resource", "prompt", "sampling", "elicitation"
+]
 Label = Literal["benign", "suspicious", "injection"]
 
 

@@ -130,6 +130,11 @@ Possible actions on inbound content: `allow`, `annotate` (prefix content with a 
     - `annotate` leaves the text and prepends a warning block.
   - The result keeps its shape: only string values change, never keys, `type`, `data` or `_meta`. The audit reason says how many links were changed and to which hosts.
   - Limits: data in the path or a subdomain survives `strip_query`. A link the model is told to *build* isn't a link yet, and entity-encoded or split URLs aren't seen. Tool definitions aren't rewritten (pinning covers them).
+- **Server-initiated requests** (M8, `Inspector.inspectRequest`). `sampling/createMessage` carries text to the client's model and `elicitation/create` shows text to the user, so both are scanned before they're forwarded: every string leaf of `params`, under the `"*"` inbound settings, as kind `sampling` or `elicitation`. Other server requests (`roots/list`, `ping`) pass unscanned.
+  - **Annotate:** the warning is prefixed to the sampling request's `systemPrompt` (one is added if there is none) or to the elicitation's `message`. The messages and the schema are untouched.
+  - **Block:** the proxy answers the server itself and the client never sees the request. Sampling gets a JSON-RPC error with code `-1` (the spec's "user rejected"); elicitation gets `{"action": "decline"}`. In a batch, only the blocked element is answered and removed.
+  - **Redact** can't cut a request in place, so it follows `redact_fallback`. A detector failure gets `on_detector_failure`, as everywhere else.
+  - The link guard does not run on these: an elicitation URL is the point of the request.
 - **Failing closed.** These all count as detector failures, and get `on_detector_failure` (default `block`):
   - an unreachable detector;
   - a timeout (`timeout_ms`, default `deadline_ms + 250`);
@@ -145,8 +150,7 @@ Possible actions on inbound content: `allow`, `annotate` (prefix content with a 
   - At startup the CLI calls `/healthz` and warns if the detector is down, instead of waiting for the first blocked result.
 - **Ordering.** The server-to-client pump awaits each scan before it writes, so messages keep their order: progress notifications still arrive before their result. A scan holds that direction up for at most the timeout; client-to-server traffic is not held up.
 - **Audit.** The event action is `annotated`, `redacted` (also used for withheld definitions) or `blocked`. The reason holds the score, the categories and the action. `raw` stays what the server sent, redacted for secrets like every payload.
-- **Known gaps** (tracked for M4):
-  - Server-initiated requests aren't scanned: `sampling/createMessage` carries text to the model, and `elicitation/create` shows text to the user.
+- **Known gaps:**
   - The `message` of an error response isn't scanned.
   - Notifications aren't scanned.
   - Base64 `blob` resources aren't decoded, even when their MIME type is text.
@@ -203,7 +207,7 @@ Possible actions on inbound content: `allow`, `annotate` (prefix content with a 
 ```json
 {
   "request_id": "uuid",
-  "source": {"server": "fetch", "tool": "fetch_url", "kind": "tool_result|tool_description|resource|prompt"},
+  "source": {"server": "fetch", "tool": "fetch_url", "kind": "tool_result|tool_description|resource|prompt|sampling|elicitation"},
   "content": [{"type": "text", "text": "..."}],
   "context": {"user_task": "optional, the original user ask if known"},
   "max_tier": 3,
@@ -233,7 +237,7 @@ As implemented in M3 (`packages/detector/detector/cascade.py`):
 - **Known limit.** Normalization itself isn't interruptible. Its cost is linear: about 1 s per MB of adversarial text, and well under 1 ms for typical results. The proxy should cap the content size it sends (M3 task 4).
 
 ## Storage
-SQLite in WAL mode (`PRAGMA user_version` = schema version, currently 2). The path is `audit.db` from the policy, resolved relative to the policy file, because MCP clients start the proxy from arbitrary working directories. `--audit-db` overrides it. If the database can't be opened, the proxy refuses to start.
+SQLite in WAL mode (`PRAGMA user_version` = schema version, currently 3; v3 lets `detections.source` hold `sampling` and `elicitation`, and an older database is migrated in place, keeping its rows). The path is `audit.db` from the policy, resolved relative to the policy file, because MCP clients start the proxy from arbitrary working directories. `--audit-db` overrides it. If the database can't be opened, the proxy refuses to start.
 
 - `events`: one row per JSON-RPC message (a legacy batch gives several rows).
   - Columns: `id`, `ts` (ms), `session_id` (one UUID per proxy run), `direction` (`client_to_server` | `server_to_client`), `server`, `kind` (`request` | `notification` | `result` | `error` | `invalid`), `rpc_id` (JSON-encoded, so `1` and `"1"` stay distinct), `method`, `tool`, `payload`, `redactions`, `decision`, `reason` and `latency_ms`.

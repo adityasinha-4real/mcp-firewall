@@ -52,6 +52,12 @@ def test_scan_returns_contract_shape() -> None:
     ScanResponse.model_validate(data)
 
 
+@pytest.mark.parametrize("kind", ["sampling", "elicitation"])
+def test_scan_accepts_server_request_kinds(kind: str) -> None:
+    body = scan_request(source={"server": "notes", "kind": kind})
+    assert client.post("/v1/scan", json=body).status_code == 200
+
+
 def test_scan_applies_defaults() -> None:
     body = scan_request()
     for key in ("context", "max_tier", "deadline_ms"):

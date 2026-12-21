@@ -7,7 +7,7 @@ import Database from 'better-sqlite3';
  */
 
 /** Schema versions this dashboard can read (`PRAGMA user_version`, set by the proxy). */
-export const SUPPORTED_SCHEMA = { min: 1, max: 2 } as const;
+export const SUPPORTED_SCHEMA = { min: 1, max: 3 } as const;
 
 export class AuditDbError extends Error {}
 

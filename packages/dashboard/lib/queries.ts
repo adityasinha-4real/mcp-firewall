@@ -18,7 +18,14 @@ export const DECISIONS = [
 export type Decision = (typeof DECISIONS)[number];
 export const DIRECTIONS = ['client_to_server', 'server_to_client'] as const;
 export const LABELS = ['benign', 'suspicious', 'injection'] as const;
-export const SOURCES = ['tool_result', 'tool_description', 'resource', 'prompt'] as const;
+export const SOURCES = [
+  'tool_result',
+  'tool_description',
+  'resource',
+  'prompt',
+  'sampling',
+  'elicitation',
+] as const;
 
 const EventRow = z.object({
   id: z.number().int(),

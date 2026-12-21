@@ -1,7 +1,13 @@
 import type { Readable, Writable } from 'node:stream';
 import { blockedToolResult, blockedToolResultValue, isStatelessRequest } from '../actions/apply.js';
 import type { Decision, ToolCall } from '../policy/engine.js';
-import type { Detection, Inspector, Outcome } from '../inbound/inspect.js';
+import {
+  SCANNED_SERVER_REQUESTS,
+  type Detection,
+  type Inspector,
+  type Outcome,
+  type ServerRequestMethod,
+} from '../inbound/inspect.js';
 import type { PinChecker } from '../pinning/pins.js';
 import { Router, type PendingRequest, type Side } from '../protocol/router.js';
 import {
@@ -397,9 +403,14 @@ export class ProxySession {
     this.learnTools(c.messages, related);
     const pinned = this.reviewPins(line, c.messages, related, c.batch);
     const inspected = await this.inspect(pinned.out, c.messages, related, c.batch);
+    const screened = await this.screenRequests(inspected.out, c.messages, c.batch);
     let action: keyof typeof SEVERITY = pinned.out === line ? 'forwarded' : 'redacted';
     if (SEVERITY[inspected.action] > SEVERITY[action]) action = inspected.action;
-    const reasons = [pinned.reason, inspected.reason].filter((r) => r !== undefined);
+    if (SEVERITY[screened.action] > SEVERITY[action]) action = screened.action;
+    const reasons = [pinned.reason, inspected.reason, screened.reason].filter(
+      (r) => r !== undefined,
+    );
+    const detections = [...inspected.detections, ...screened.detections];
     this.opts.onEvent?.({
       from: 'server',
       raw: line,
@@ -407,10 +418,83 @@ export class ProxySession {
       related,
       action,
       ...(reasons.length === 0 ? {} : { reason: reasons.join('; ') }),
-      ...(inspected.detections.length === 0 ? {} : { detections: inspected.detections }),
+      ...(detections.length === 0 ? {} : { detections }),
       at: this.now(),
     });
-    await this.toClient.write(inspected.out);
+    for (const reply of screened.replies) await this.toServer.write(reply);
+    if (screened.out !== undefined) await this.toClient.write(screened.out);
+  }
+
+  /**
+   * Scan the server-initiated requests in a line (`SCANNED_SERVER_REQUESTS`). An annotated
+   * request is rewritten in place; a blocked one is answered here (`replies`, to the server) and
+   * removed from what the client gets. `out` is undefined when nothing is left to forward.
+   */
+  private async screenRequests(
+    line: string,
+    messages: readonly Message[],
+    batch: boolean,
+  ): Promise<{
+    out: string | undefined;
+    replies: string[];
+    action: 'forwarded' | 'annotated' | 'blocked';
+    reason?: string;
+    detections: (Detection & { message: number })[];
+  }> {
+    const inspector = this.opts.inspector;
+    const targets = messages.flatMap((m, i) =>
+      m.kind === 'request' && SCANNED_SERVER_REQUESTS.has(m.message.method)
+        ? [{ i, method: m.message.method as ServerRequestMethod, id: m.message.id }]
+        : [],
+    );
+    if (inspector === undefined || targets.length === 0)
+      return { out: line, replies: [], action: 'forwarded', detections: [] };
+
+    const parsed = JSON.parse(line) as unknown;
+    const elements = (batch ? parsed : [parsed]) as Record<string, unknown>[];
+    const outcomes = await Promise.all(
+      targets.map(async ({ i, method }) => inspector.inspectRequest(method, elements[i]?.params)),
+    );
+    let action: 'forwarded' | 'annotated' | 'blocked' = 'forwarded';
+    const replies: string[] = [];
+    const reasons: string[] = [];
+    const detections: (Detection & { message: number })[] = [];
+    const dropped = new Set<number>();
+    let changed = false;
+    for (const [k, o] of outcomes.entries()) {
+      const t = targets[k];
+      if (t === undefined) continue;
+      for (const d of o.detections ?? []) detections.push({ ...d, message: t.i });
+      if (o.reason !== undefined) reasons.push(o.reason);
+      if (o.reply !== undefined) {
+        replies.push(JSON.stringify({ jsonrpc: '2.0', id: t.id, ...o.reply }));
+        // Answered here: the client never sees it, so it is no longer pending.
+        this.router.resolveResponse('client', t.id);
+        dropped.add(t.i);
+        action = 'blocked';
+        this.log(`WARNING ${o.reason ?? 'blocked a server request'}`);
+      } else if (o.result !== undefined) {
+        const el = elements[t.i];
+        if (el !== undefined) el.params = o.result;
+        changed = true;
+        if (action === 'forwarded') action = 'annotated';
+        this.log(`WARNING ${o.reason ?? 'annotated a server request'}`);
+      }
+    }
+    const kept = elements.filter((_, i) => !dropped.has(i));
+    const out =
+      kept.length === 0
+        ? undefined
+        : dropped.size === 0 && !changed
+          ? line
+          : JSON.stringify(batch ? kept : kept[0]);
+    return {
+      out,
+      replies,
+      action,
+      ...(reasons.length === 0 ? {} : { reason: reasons.join('; ') }),
+      detections,
+    };
   }
 
   /**

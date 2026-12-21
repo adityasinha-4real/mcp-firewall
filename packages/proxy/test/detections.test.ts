@@ -250,4 +250,53 @@ describe('detections in the audit trail', () => {
     expect(audit.database.pragma('user_version', { simple: true })).toBe(SCHEMA_VERSION);
     audit.close();
   });
+
+  it('upgrades a v2 database, keeping its detections and accepting the server-request kinds', () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'mcpfw-det-')), 'audit.db');
+    const db = new Database(path);
+    db.exec(`
+      CREATE TABLE events (
+        id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, session_id TEXT NOT NULL,
+        direction TEXT NOT NULL, server TEXT NOT NULL, kind TEXT NOT NULL, rpc_id TEXT,
+        method TEXT, tool TEXT, payload TEXT, redactions TEXT, decision TEXT NOT NULL,
+        reason TEXT, latency_ms REAL);
+      CREATE TABLE detections (
+        id INTEGER PRIMARY KEY, event_id INTEGER NOT NULL REFERENCES events (id),
+        source TEXT NOT NULL CHECK (source IN ('tool_result', 'tool_description', 'resource', 'prompt')),
+        target TEXT, score REAL NOT NULL, label TEXT NOT NULL, tier_reached INTEGER NOT NULL,
+        action TEXT NOT NULL, categories TEXT NOT NULL, spans TEXT NOT NULL, latency_ms REAL,
+        cached INTEGER NOT NULL);
+      CREATE INDEX detections_event ON detections (event_id);
+      INSERT INTO events (id, ts, session_id, direction, server, kind, decision)
+        VALUES (1, 5, 's', 'server_to_client', 'x', 'result', 'annotated');
+      INSERT INTO detections VALUES (1, 1, 'resource', NULL, 0.6, 'suspicious', 1, 'annotate', '[]', '[]', 1, 0);
+    `);
+    db.pragma('user_version = 2');
+    db.close();
+    const audit = AuditLogger.open({ path, sessionId: 's', server: 'x', logPayloads: 'redacted' });
+    const d = audit.database;
+    expect(d.pragma('user_version', { simple: true })).toBe(SCHEMA_VERSION);
+    expect(d.prepare('SELECT source, score FROM detections').all()).toEqual([
+      { source: 'resource', score: 0.6 },
+    ]);
+    for (const source of ['sampling', 'elicitation']) {
+      d.prepare(
+        `INSERT INTO detections (event_id, source, score, label, tier_reached, action, categories, spans, cached)
+         VALUES (1, ?, 0.7, 'suspicious', 1, 'annotate', '[]', '[]', 0)`,
+      ).run(source);
+    }
+    expect(() =>
+      d
+        .prepare(
+          `INSERT INTO detections (event_id, source, score, label, tier_reached, action, categories, spans, cached)
+           VALUES (1, 'email', 0.7, 'suspicious', 1, 'annotate', '[]', '[]', 0)`,
+        )
+        .run(),
+    ).toThrow(/CHECK/);
+    const indexes = (d.prepare('PRAGMA index_list(detections)').all() as { name: string }[]).map(
+      (i) => i.name,
+    );
+    expect(indexes).toContain('detections_event');
+    audit.close();
+  });
 });

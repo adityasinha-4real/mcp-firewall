@@ -87,11 +87,11 @@ Work top to bottom. Each milestone ends with something you can demo.
       claim if the link guard addresses it, and describe what it still can't stop.
 
 ## M8: Closing the known gaps
-- [ ] Scan server-initiated requests: `sampling/createMessage` (message text and `systemPrompt`,
+- [x] Scan server-initiated requests: `sampling/createMessage` (message text and `systemPrompt`,
       text that reaches the client's model) and `elicitation/create` (`message` and the schema's
       titles and descriptions, text shown to the user). Annotate by prefixing the warning; on a
-      block or detector failure, answer the server with a JSON-RPC error and never forward the
-      request. New detector source kinds `sampling` and `elicitation`, on both sides of the API
+      block or detector failure, answer the server (an error for sampling, a decline for
+      elicitation) and never forward the request. New detector source kinds `sampling` and `elicitation`, on both sides of the API
       and in docs/ARCHITECTURE.md#detector-api.
 - [ ] Scan error responses: the `message` and string `data` of a JSON-RPC error from a server.
       A blocked message is replaced with a notice; `code` and `id` are kept.
