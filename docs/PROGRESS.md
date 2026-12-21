@@ -2,6 +2,11 @@
 
 Newest first. One entry per working session or loop iteration: what changed, what's verified, what's next.
 
+## 2026-12-21: CI green after the M7 push; one local-only latency failure
+- CI run 50750953397 on `86db57e`: all four jobs pass (TypeScript, detector, clean install + smoke on Ubuntu and on Windows).
+- The local done-check fails one test, the ML latency test, because this machine is currently about 3× slower across the board. The evidence is in docs/BLOCKERS.md.
+- No code changed for it. The test and the latency budget are untouched, and it should be rerun when the machine is back to normal.
+
 ## 2026-12-21: CI fix, clean install on Node 22
 - After the M7 push, the new clean-install job (its first CI run) failed at `pnpm run bootstrap` on both Ubuntu and Windows. The other jobs, which run on Node 24, passed.
 - Cause: `@modelcontextprotocol/server-filesystem@2.5.0`, a proxy devDependency used only by integration tests and the smoke test, declares `node >=24`. With `engine-strict=true` in `.npmrc`, `pnpm install` from a clone refused on Node 22, the version the README supports (22.12+). Every user cloning on Node 22 would have hit it. The job did what it was added for.

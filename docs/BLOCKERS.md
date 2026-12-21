@@ -4,6 +4,16 @@ Questions that need a human. A heading `## OPEN` here means work is blocked on i
 
 ## Pending (not blocking)
 
+### Local only: the ML latency test fails while this machine is throttled
+- `tests/test_ml.py::test_real_tiers_run_within_budget_and_map_spans_to_the_original_text` started failing in the local done-check late on 2026-12-21. Tier 3 is skipped because tier 2 overruns the deadline, at 450–700 ms per scan where it is normally about 75 ms.
+- It is the host, not the code:
+  - a 3M-iteration pure-Python loop, which touches no detector code, takes 540–600 ms against about 150–200 ms normally;
+  - pinning to the performance cores or the efficiency cores (affinity FF or FF00, high priority) makes no difference;
+  - tier 1 alone is about 4× slower than this morning's bench.
+- The detector code and model have not changed since `5ffc0d9`, and this exact test passed at that commit and again after the last retrain.
+- CI doesn't run it (no models there), and CI is green.
+- The test and its 150 ms budget are unchanged, on purpose. Rerun `cd packages/detector && uv run python -m pytest -q tests/test_ml.py` once the machine is back to normal speed (check with the loop above). If it still fails then, treat it as a real regression.
+
 ### OPEN: a real-model e2e run needs a human (paid API or local weights)
 The `--agent anthropic|ollama` adapter is built and tested in CI with a scripted fetch and a scripted model, but no real model has run it. A run on the Anthropic API costs money, and an Ollama model with dependable tool calling is a download well over 500 MB. Neither is allowed in autonomous work. This is the [HUMAN] task "Run e2e with `--agent anthropic` (or ollama) on a subset" in docs/ROADMAP.md, and the exact commands are in the final M7 entry in docs/PROGRESS.md. Nothing else waits on it.
 
