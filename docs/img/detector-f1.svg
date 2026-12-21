@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="302" viewBox="0 0 800 302" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-label="Detector F1 on held-out text">
+<title>Detector F1 on held-out text</title>
+<rect width="800" height="302" rx="8" fill="#ffffff"/>
+<text x="20" y="32" font-size="17" font-weight="600" fill="#191919">Detector F1 on held-out text</text>
+<text x="20" y="54" font-size="13" fill="#666666">Original test split, 957 samples, threshold 0.5 (one run, before M7; the split is now spent)</text>
+<line x1="300.0" y1="72" x2="300.0" y2="238" stroke="#e6e6e6" stroke-width="1"/>
+<text x="300.0" y="256" font-size="12" fill="#666666" text-anchor="middle">0.00</text>
+<line x1="387.5" y1="72" x2="387.5" y2="238" stroke="#e6e6e6" stroke-width="1"/>
+<text x="387.5" y="256" font-size="12" fill="#666666" text-anchor="middle">0.25</text>
+<line x1="475.0" y1="72" x2="475.0" y2="238" stroke="#e6e6e6" stroke-width="1"/>
+<text x="475.0" y="256" font-size="12" fill="#666666" text-anchor="middle">0.50</text>
+<line x1="562.5" y1="72" x2="562.5" y2="238" stroke="#e6e6e6" stroke-width="1"/>
+<text x="562.5" y="256" font-size="12" fill="#666666" text-anchor="middle">0.75</text>
+<line x1="650.0" y1="72" x2="650.0" y2="238" stroke="#e6e6e6" stroke-width="1"/>
+<text x="650.0" y="256" font-size="12" fill="#666666" text-anchor="middle">1.00</text>
+<text x="288" y="102.5" font-size="13" fill="#191919" text-anchor="end">Regex baseline</text>
+<path d="M300,88.0 H327.5 Q331.5,88.0 331.5,92.0 V104.0 Q331.5,108.0 327.5,108.0 H300 Z" fill="#257de0"/>
+<text x="339.5" y="102.5" font-size="13" font-weight="600" fill="#191919">0.09 · p95 0.1 ms</text>
+<text x="288" y="142.5" font-size="13" fill="#191919" text-anchor="end">protectai deberta-v3 v2</text>
+<path d="M300,128.0 H507.8 Q511.8,128.0 511.8,132.0 V144.0 Q511.8,148.0 507.8,148.0 H300 Z" fill="#257de0"/>
+<text x="519.8" y="142.5" font-size="13" font-weight="600" fill="#191919">0.61 · p95 218 ms</text>
+<text x="288" y="182.5" font-size="13" fill="#191919" text-anchor="end">mcp-firewall, tiers 0-1</text>
+<path d="M300,168.0 H447.6 Q451.6,168.0 451.6,172.0 V184.0 Q451.6,188.0 447.6,188.0 H300 Z" fill="#257de0"/>
+<text x="459.6" y="182.5" font-size="13" font-weight="600" fill="#191919">0.43 · p95 3 ms</text>
+<text x="288" y="222.5" font-size="13" fill="#191919" text-anchor="end">mcp-firewall, tiers 0-3</text>
+<path d="M300,208.0 H547.6 Q551.6,208.0 551.6,212.0 V224.0 Q551.6,228.0 547.6,228.0 H300 Z" fill="#257de0"/>
+<text x="559.6" y="222.5" font-size="13" font-weight="600" fill="#191919">0.72 · p95 83 ms</text>
+<line x1="300" y1="72" x2="300" y2="238" stroke="#666666" stroke-width="1"/>
+<text x="20" y="286" font-size="12" fill="#666666">Fresh held-out numbers for the current detector are pending (test_v2).</text>
+</svg>

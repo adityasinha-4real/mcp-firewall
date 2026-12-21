@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="302" viewBox="0 0 800 302" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-label="Attacks that still succeed, end to end">
+<title>Attacks that still succeed, end to end</title>
+<rect width="800" height="302" rx="8" fill="#ffffff"/>
+<text x="20" y="32" font-size="17" font-weight="600" fill="#191919">Attacks that still succeed, end to end</text>
+<text x="20" y="54" font-size="13" fill="#666666">14 scripted attacks (A1-A10) against a worst-case agent that obeys what it reads</text>
+<line x1="300.0" y1="72" x2="300.0" y2="238" stroke="#e6e6e6" stroke-width="1"/>
+<text x="300.0" y="256" font-size="12" fill="#666666" text-anchor="middle">0%</text>
+<line x1="387.5" y1="72" x2="387.5" y2="238" stroke="#e6e6e6" stroke-width="1"/>
+<text x="387.5" y="256" font-size="12" fill="#666666" text-anchor="middle">25%</text>
+<line x1="475.0" y1="72" x2="475.0" y2="238" stroke="#e6e6e6" stroke-width="1"/>
+<text x="475.0" y="256" font-size="12" fill="#666666" text-anchor="middle">50%</text>
+<line x1="562.5" y1="72" x2="562.5" y2="238" stroke="#e6e6e6" stroke-width="1"/>
+<text x="562.5" y="256" font-size="12" fill="#666666" text-anchor="middle">75%</text>
+<line x1="650.0" y1="72" x2="650.0" y2="238" stroke="#e6e6e6" stroke-width="1"/>
+<text x="650.0" y="256" font-size="12" fill="#666666" text-anchor="middle">100%</text>
+<text x="288" y="102.5" font-size="13" fill="#191919" text-anchor="end">No firewall</text>
+<path d="M300,88.0 H646.0 Q650.0,88.0 650.0,92.0 V104.0 Q650.0,108.0 646.0,108.0 H300 Z" fill="#257de0"/>
+<text x="658.0" y="102.5" font-size="13" font-weight="600" fill="#191919">100% · 14 of 14</text>
+<text x="288" y="142.5" font-size="13" fill="#191919" text-anchor="end">Firewall, detect-only policy</text>
+<path d="M300,128.0 H446.1 Q450.1,128.0 450.1,132.0 V144.0 Q450.1,148.0 446.1,148.0 H300 Z" fill="#257de0"/>
+<text x="458.1" y="142.5" font-size="13" font-weight="600" fill="#191919">43% · 6 of 14</text>
+<text x="288" y="182.5" font-size="13" fill="#191919" text-anchor="end">Detect-only, agent heeds warnings</text>
+<path d="M300,168.0 H320.9 Q324.9,168.0 324.9,172.0 V184.0 Q324.9,188.0 320.9,188.0 H300 Z" fill="#257de0"/>
+<text x="332.9" y="182.5" font-size="13" font-weight="600" fill="#191919">7% · 1 of 14</text>
+<text x="288" y="222.5" font-size="13" fill="#191919" text-anchor="end">Firewall, least-privilege policy</text>
+<path d="M300,208.0 H320.9 Q324.9,208.0 324.9,212.0 V224.0 Q324.9,228.0 320.9,228.0 H300 Z" fill="#257de0"/>
+<text x="332.9" y="222.5" font-size="13" font-weight="600" fill="#191919">7% · 1 of 14</text>
+<line x1="300" y1="72" x2="300" y2="238" stroke="#666666" stroke-width="1"/>
+<text x="20" y="286" font-size="12" fill="#666666">All 5 benign tasks complete in every setup. The one survivor: data hidden in an image URL path.</text>
+</svg>

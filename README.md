@@ -4,6 +4,34 @@
 
 **Status:** alpha. Milestones M0–M6 are done. In M7 (hardening) only the tasks that need a human are left ([roadmap](docs/ROADMAP.md)). Nothing is published to npm or Docker yet, so you run it from a clone.
 
+## How it works
+```
+ MCP client                    mcp-firewall                         MCP server(s)
+ (Claude Code, ──tools/call──► policy: allow / deny / approve ──────►
+  Cursor, ...)                 path + URL rules, rate limits
+              ◄──results────── injection detector, link guard ◄──────
+                               tool pinning, shadowing check
+                                        │
+                                        ▼
+                               audit log (SQLite, secrets redacted) ──► dashboard
+```
+Outbound calls are checked against your policy. Inbound content (tool results, resources, prompts and tool *descriptions*) is scanned for prompt injection before the model sees it. Tool definitions are pinned, so a silent change is caught.
+
+## Key results
+![Attacks that still succeed end to end: 100% with no firewall, 43% with a detect-only policy, 7% when the agent heeds the firewall's warnings, 7% with a least-privilege policy](docs/img/e2e-attack-success.svg)
+
+- **Attacks blocked:** 14 scripted MCP attacks (A1–A10: overrides, fake system messages, image exfiltration, tool hijacks, poisoned tool descriptions, shadowing, rug pulls, obfuscation and more) all succeed without the firewall. With a least-privilege policy, 1 of the 14 succeeds.
+- **Nothing benign broken:** all 5 benign tasks complete in every setup, and no benign tool definition is withheld.
+- **What stops them:** pinning catches the rug pull, shadowing detection catches cross-server steering, and the policy blocks hijacked calls. The link guard cuts stolen data out of image URLs, and detector warnings stop an agent that heeds them.
+- **Fast:** on the latest dev benchmark, the heuristic tier adds 5 ms at p95 and the full ML cascade 69 ms. The budgets are 30 ms and 150 ms.
+- **What it still misses:** the one survivor hides data in an image URL's *path*, which the default `strip_query` link policy keeps. `link_policy: remove` stops it.
+
+These end-to-end numbers come from a deterministic worst-case agent that obeys every instruction it reads, not from a real model. A real-model mode exists (`--agent anthropic|ollama`), but it has no published numbers yet. Details: [docs/BENCHMARK.md](docs/BENCHMARK.md).
+
+**A real run:** the firewall in front of the official filesystem MCP server (`node scripts/smoke.mjs`). It pins 18 tools, flags two descriptions with a warning only, and passes a normal read through:
+
+![Terminal capture of the smoke test: the firewall pins 18 tools, annotates two descriptions, and a read_text_file call returns the file](docs/img/smoke-run.svg)
+
 ## What it does
 - **Audit:** every JSON-RPC message goes to SQLite, with secrets redacted before anything is written.
 - **Policy:** you can allow, deny or require approval per tool. Argument rules cover path globs, URL hosts, regexes and JSON Schema, and there are rate limits per tool and per session.
@@ -74,6 +102,8 @@ Verified by `packages/proxy/test/compat.integration.test.ts` in CI. Official MCP
 - frozen by sha256 (`corpus freeze-test-v2`);
 - scored with `pnpm bench --split test_v2`. That refuses to run unless the split is complete and frozen, and it logs every attempt to `bench/results/test_v2_runs.log`.
 
+![Detector F1 on the original held-out test split: regex 0.09, protectai 0.61, mcp-firewall tiers 0-1 0.43, tiers 0-3 0.72](docs/img/detector-f1.svg)
+
 The first `test` run, 957 samples, never used for training or tuning: The data is synthetic families plus public sets ([deepset/prompt-injections](https://huggingface.co/datasets/deepset/prompt-injections), [InjecAgent](https://github.com/uiuc-kang-lab/InjecAgent)). Threshold 0.5. Details, per-class recall and caveats are in [docs/BENCHMARK.md](docs/BENCHMARK.md).
 
 | | regex baseline | [protectai deberta-v3 v2](https://huggingface.co/protectai/deberta-v3-base-prompt-injection-v2) | ours, tiers 0–1 | ours, tiers 0–3 |
@@ -108,6 +138,8 @@ The first `test` run, 957 samples, never used for training or tuning: The data i
   - entity-encoded or split URLs;
   - the fetch itself, which still tells the attacker the content was read.
 - The synthetic families and the heuristics share an author; the public sets are the independent check.
+
+Figures: `py -3.11 docs/img/make_figures.py` rebuilds them from the numbers in docs/BENCHMARK.md. The terminal image is the text of a real smoke-test run, trimmed, not a screenshot.
 
 ## Docs
 [Write-up](docs/WRITEUP.md) · [Architecture](docs/ARCHITECTURE.md) · [Threat model](docs/THREAT_MODEL.md) · [Benchmark](docs/BENCHMARK.md) · [Roadmap](docs/ROADMAP.md) · [Progress log](docs/PROGRESS.md)
