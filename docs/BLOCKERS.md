@@ -10,6 +10,7 @@ Questions that need a human. A heading `## OPEN` here means work is blocked on i
   - a 3M-iteration pure-Python loop, which touches no detector code, takes 540–600 ms against about 150–200 ms normally;
   - pinning to the performance cores or the efficiency cores (affinity FF or FF00, high priority) makes no difference;
   - tier 1 alone is about 4× slower than this morning's bench.
+  - Windows reports `% Processor Performance` at 67% while the machine is almost idle (6% utility): the CPU is held at about two thirds of its base clock, with no turbo. That is a power or thermal limit on the laptop (check the power mode, the charger, the vents), not something to change from the project.
 - The detector code and model have not changed since `5ffc0d9`, and this exact test passed at that commit and again after the last retrain.
 - CI doesn't run it (no models there), and CI is green.
 - The test and its 150 ms budget are unchanged, on purpose. Rerun `cd packages/detector && uv run python -m pytest -q tests/test_ml.py` once the machine is back to normal speed (check with the loop above). If it still fails then, treat it as a real regression.
