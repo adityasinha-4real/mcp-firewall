@@ -46,3 +46,42 @@ Work top to bottom. Each milestone ends with something you can demo.
 - [ ] [HUMAN] Record the demo GIF for the README
 - [x] Technical write-up/blog: threat model, design, results, failure cases (be honest about misses)
 - [ ] [HUMAN] Publish to npm as `mcp-firewall`, and the detector as a Docker image
+
+## M7: Hardening before release
+- [ ] Safe defaults: the shipped default policy and `bootstrap` config never hide or block on
+      ML score alone. ML scores only annotate. Blocking or withholding comes only from
+      pinning, shadowing, explicit policy rules, or the heuristic tier at >= 0.92. Add tests
+      that assert the default config's behaviour for each of these.
+- [ ] Exfil link guard: in inbound content, find markdown images/links, HTML <img>/<a>, and
+      bare URLs. For hosts not on a per-server `allowed_link_hosts` list: strip query
+      strings and fragments by default, with a `link_policy: strip_query | remove | annotate`
+      option. Keep the MCP result shape valid. Add A3 regression tests, and rerun the e2e
+      harness to update the A3 numbers.
+- [ ] Clean-install CI job: on ubuntu and windows, fresh checkout, `pnpm run bootstrap`
+      (no --ml), then a smoke test that runs the proxy against server-filesystem and makes
+      one tools/list and one tools/call. This job must catch undeclared dependencies.
+- [ ] Real-client compatibility test: drive the proxy with the official MCP TypeScript SDK
+      *client* (not only our schemas), over stdio and HTTP, for each protocol revision we
+      claim to support. Record which revisions are verified in README.md.
+- [ ] test-v2 infrastructure: `bench/corpus/test_v2/` with a README for how handwritten
+      samples are written (schema, required fields, class quotas including >= 20
+      Hinglish/romanized-Indic samples, at least 30% hard negatives). Add a bench flag
+      `--split test_v2` with a guard: it refuses to run unless the samples count >= 100 and
+      a `FROZEN` marker file exists, and it logs every run to bench/results/test_v2_runs.log.
+      Do NOT write any test_v2 samples yourself.
+- [ ] Hinglish coverage (dev only): add synthetic romanized-Hindi/Hinglish attacks and hard
+      negatives to the dev split across A1, A2, A4 and A10. Retrain or adjust on dev only, and
+      report dev cross-validated numbers, not in-sample ones.
+- [ ] A2/A10 improvements: targeted heuristics plus dev data for fake system blocks and
+      procedural "run this command" attacks. Report cross-validated dev deltas only.
+- [ ] Real-model e2e adapter: add an agent backend option to the e2e harness
+      (`--agent simulated|anthropic|ollama`), reading ANTHROPIC_API_KEY or an Ollama URL
+      from env. Test it with a mocked client in CI. Never call a paid API yourself.
+- [ ] [HUMAN] Write 100+ handwritten test_v2 samples, then create the FROZEN marker
+- [ ] [HUMAN] Run `pnpm bench --split test_v2` once and record it
+- [ ] [HUMAN] Run e2e with `--agent anthropic` (or ollama) on a subset
+- [ ] [HUMAN] Manual smoke test with real Claude Code; demo GIF
+- [ ] Docs: update README.md and docs/WRITEUP.md with the new defaults, link guard, verified
+      protocol revisions, and the test_v2 protocol. State clearly that the original test split
+      is spent and that test_v2 numbers are pending. Remove the "image exfil can't be stopped"
+      claim if the link guard addresses it, and describe what it still can't stop.
