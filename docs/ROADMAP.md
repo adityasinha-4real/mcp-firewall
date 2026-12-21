@@ -81,7 +81,7 @@ Work top to bottom. Each milestone ends with something you can demo.
 - [ ] [HUMAN] Run `pnpm bench --split test_v2` once and record it
 - [ ] [HUMAN] Run e2e with `--agent anthropic` (or ollama) on a subset
 - [ ] [HUMAN] Manual smoke test with real Claude Code; demo GIF
-- [ ] Docs: update README.md and docs/WRITEUP.md with the new defaults, link guard, verified
+- [x] Docs: update README.md and docs/WRITEUP.md with the new defaults, link guard, verified
       protocol revisions, and the test_v2 protocol. State clearly that the original test split
       is spent and that test_v2 numbers are pending. Remove the "image exfil can't be stopped"
       claim if the link guard addresses it, and describe what it still can't stop.

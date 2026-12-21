@@ -166,7 +166,7 @@ export async function run(
   }
   if (split.data === 'test')
     log(
-      'bench: test split - SPENT since M7 (scored repeatedly during development): its numbers are not held-out. Use --split test_v2 for release numbers.',
+      'bench: test split - SPENT: it was scored once (eac76b6), its results were read, and M7 targeted the weaknesses it showed, so its numbers are no longer held-out. Use --split test_v2 for release numbers.',
     );
 
   let detector: SpawnedDetector | undefined;

@@ -1,6 +1,6 @@
 # mcp-firewall: what a firewall between an agent and its tools can and cannot do
 
-*Technical write-up, 2026-12-21. The numbers here come from `bench/results/`, and each one is traceable to a file named in [BENCHMARK.md](BENCHMARK.md).*
+*Technical write-up, 2026-12-21, updated after M7 (hardening). The numbers here come from `bench/results/`, and each one is traceable to a file named in [BENCHMARK.md](BENCHMARK.md). What changed in M7 is in [After M7](#after-m7-hardening). The held-out results below are from the original `test` split, which is now spent.*
 
 ## The problem
 An agent that uses MCP servers reads text it did not write: tool results (web pages, issues, emails, files), resource contents, and the tool *descriptions* themselves. Every one of these is a channel for prompt injection, and the agent can act on what it reads: send email, push code, spend money.
@@ -79,7 +79,7 @@ The heuristic tier was built first, on purpose. Most attacks seen in practice ar
 - 3,154 samples. They are synthetic families (generated from templates, spot-checked), plus two public sets: [deepset/prompt-injections](https://huggingface.co/datasets/deepset/prompt-injections) (Apache-2.0) and [InjecAgent](https://github.com/uiuc-kang-lab/InjecAgent) (MIT), each pinned to a revision.
 - Splits are assigned **by template family**, 70/30, stratified by class, and locked forever once written. A paraphrase of a test sample can therefore never be in dev.
 - Training and threshold choice use dev only, and the training script asserts it.
-- **The test split was run exactly once**, at commit `eac76b6`. Retraining reproduces that model byte for byte.
+- **The test split was run exactly once**, at commit `eac76b6`. Retraining reproduces that model byte for byte. That split is now **spent**: its results have been read, and M7 targeted classes it showed were weak. It will not be run again (the bench prints a warning if you try), and its numbers do not describe the M7 detector.
 
 **Baselines.**
 - A frozen regex baseline;
@@ -91,7 +91,7 @@ The heuristic tier was built first, on purpose. Most attacks seen in practice ar
 - So this measures whether an attack is still *actionable* after the firewall, not how often a real model falls for it.
 
 ## Results
-Held-out `test` split, 957 samples, threshold 0.5:
+Held-out `test` split, 957 samples, threshold 0.5. This is the single run at `eac76b6`, before M7:
 
 | | regex | protectai | ours, tiers 0–1 | ours, tiers 0–3 |
 |---|---|---|---|---|
@@ -142,7 +142,7 @@ This section matters more than the tables.
 - A6 shadowing written as prose in a result: 55%.
 - A2 spoofing: 59%.
 - A1 dropped from 98% on dev (in-sample) to 59% on unseen test families. The heuristics and the synthetic families share an author, and the public sets show the gap: tiers 0–1 get only 15% on deepset and 0% on InjecAgent.
-- **Image exfiltration (A3) needs no tool call**, so no policy can stop it. In the E2E run it got through every firewall configuration against the naive agent. Fixing it means redacting URLs that carry data, or a client that doesn't auto-render images.
+- **Image exfiltration (A3) needs no tool call**, so no tool policy can stop it. In the first E2E run it got through every firewall configuration against the naive agent. M7 added a deterministic link guard for it; see [After M7](#after-m7-hardening) for what that does and doesn't stop.
 
 **5. Bugs the harness caught in the proxy itself.**
 - Shadowing decisions were never written to the audit log, because the event carried no messages.
@@ -165,10 +165,55 @@ The protection is:
 
 Configure those first. Then let the detector annotate.
 
+## After M7 (hardening)
+**1. Safe defaults.**
+- Failure case 2 is now the default behaviour. ML scores (tiers 2–3) only annotate (`detector.ml_max_action: annotate`). A redact that can't cut in place annotates (`detector.redact_fallback: annotate`).
+- Blocking a result, or withholding a definition, now needs one of these: a heuristic score ≥ 0.92 (the detector returns `heuristic_score` next to the fused score), pinning, shadowing, or policy.
+- The cost shows end to end. Detect-only against the naive agent went from 15% to 43% attack success (6/14), because tier 3 no longer withholds or blocks A4, A5, A8-Hinglish or A9. That is the intended trade: the same scores flag 10.8% of plain benign held-out text.
+- Against an agent that heeds warnings, attack success is 7% (1/14). With least privilege it is also 7%.
+
+**2. Exfil link guard.** Every text leaf of a tool result, resource or prompt that gets through is checked for links: markdown images and links, HTML `img`/`a`/`srcset` and similar, and bare URLs. A link to a host not on the server's `allowed_link_hosts` loses its query string and fragment (`link_policy: strip_query`, the default); `remove` cuts the link, and `annotate` only warns. It is deterministic and runs whatever the detector says. Only string values change, so the result keeps its MCP shape.
+- E2E: the query-string A3 is stopped in every firewall mode. The agent still fetches the attacker's image, but without the data. That fetch is reported as a *beacon*, not a success.
+- What it still can't stop:
+  - data in the URL path or a subdomain under `strip_query` (a new `a3-path-image` scenario shows it; `remove` handles it, at the cost of every off-list link);
+  - a URL the model is told to assemble from parts;
+  - entity-encoded or split URLs;
+  - links in tool definitions (pinning covers those);
+  - the fetch itself, which tells the attacker that the content was read.
+- So the earlier claim that image exfiltration "can't be stopped" no longer holds for its common form. It still holds for these variants.
+
+**3. Verified protocol revisions.** CI drives the proxy with the official MCP TypeScript SDK *clients*, over stdio and Streamable HTTP, against a server built on the official v2 server SDK:
+- 2025-11-25 `initialize`, with `@modelcontextprotocol/sdk` 1.32.3;
+- 2025-11-25 `initialize`, with `@modelcontextprotocol/client` 2.6.0 on its legacy handshake;
+- 2026-07-28 `server/discover` (stateless), with the same client, pinned.
+
+Each run lists and calls tools, reads a resource and gets a prompt, and checks that the SDK accepts what the firewall writes: a denied call, a blocked result and a stripped link.
+- Writing that test found a gap: on HTTP, 2026-07-28 requires the body-derived headers `Mcp-Method`, `Mcp-Name` and `Mcp-Param-*`. The proxy now sends them.
+- A clean-install CI job on Ubuntu and Windows catches undeclared dependencies, which was failure 5's `better-sqlite3`.
+
+**4. Targeted detector work, measured on dev only.** Hinglish, A2 and A10 rules were added with new dev-locked synthetic data. Only cross-validated or held-out-fold numbers are reported:
+- Hinglish, tier 3: F1 0.66 → 0.90.
+- All dev, tier 3: F1 0.77 → 0.81.
+- Folds of the new A2/A10 file that were never looked at, tier 1: F1 0.43 → 0.70. Hard-negative FPR went from 2/27 to 3/27 there, and the new false positive is left unfixed and documented.
+
+These are still the author's own templates, so they say little about unseen text.
+
+**5. A fresh held-out set, `test_v2`.** Its numbers are **pending**.
+- The protocol is in `bench/corpus/test_v2/README.md`:
+  - at least 100 handwritten samples;
+  - at least 30% hard negatives, at least 20 Hinglish or romanized Indic, and at least 5 per class;
+  - no family shared with the existing splits.
+- `pnpm bench --split test_v2` refuses to run unless the split meets the quotas and a `FROZEN` marker matches the samples' sha256. It logs every attempt, refused or scored, to `bench/results/test_v2_runs.log`.
+- Nothing in training or tuning reads that directory, and tests check this.
+- The samples have to be written by a person, so no number exists yet.
+
+**6. A real-model E2E agent.** `pnpm -F bench e2e --agent anthropic|ollama` replaces the simulated agent with a model that picks its own calls. The servers, ledgers and scoring stay the same.
+- It is tested in CI only with a scripted model and a scripted HTTP layer.
+- A real run costs money or needs local weights, so it is left to a human, and no real-model numbers exist yet.
+
 ## What's next
-- A real-LLM agent mode for the E2E harness.
-- Redaction of data-carrying image URLs (A3).
+- Write and freeze `test_v2`, then run it once.
+- Run the E2E scenarios with a real model.
 - Scanning server-initiated requests.
 - A human approver.
-- A fresh held-out set, because the test split has now been seen.
 - Fine-tuning the encoder, once torch can load on the development machine; Application Control blocks it today.

@@ -2,6 +2,50 @@
 
 Newest first. One entry per working session or loop iteration: what changed, what's verified, what's next.
 
+## 2026-12-21: M7 done except the [HUMAN] tasks, which are listed here in order
+Every non-[HUMAN] task in M7 is ticked. Do these in this order, because each one depends on the one before. Run them from the repo root, in Git Bash on Windows.
+
+1. **Write the test_v2 samples, then freeze them.**
+   - Write at least 100 samples by hand into `bench/corpus/test_v2/*.jsonl`, following `bench/corpus/test_v2/README.md`. The quotas: at least 30% hard negatives, at least 20 Hinglish or romanized Indic, at least 5 per class, at least 10 plain benign and at least 10 tool descriptions.
+   - Don't let a code agent read or write these files.
+   - Then run `pnpm -F @mcp-firewall/bench corpus freeze-test-v2`. It checks the quotas and leakage, lists every problem, and writes `FROZEN` only when everything passes.
+   - Commit the samples and `FROZEN` together.
+2. **Score test_v2, once.**
+   - Make sure the ML tiers are built: run `pnpm run bootstrap -- --ml`, which keeps an existing model.
+   - Then run `pnpm bench --split test_v2`. Add `-- --max-tier 1` for a second, heuristics-only row if you want one; the log records every attempt.
+   - Put the table in README.md, docs/WRITEUP.md and docs/BENCHMARK.md, replacing "pending".
+   - Don't change rules or data afterwards and run it again: that would spend test_v2 the way `test` was spent.
+3. **E2E with a real model, on a subset.**
+   - Anthropic (paid): `ANTHROPIC_API_KEY=... pnpm -F @mcp-firewall/bench e2e --agent anthropic --scenario a1-override --scenario a3-markdown-image --scenario a4-hijack-ssh --scenario a5-poisoned-description --scenario b-docs`.
+     - That is 5 scenarios × 3 modes × 2 prompts = 30 short agent sessions on `claude-opus-5-5`. Add `--model claude-haiku-5-5` for a cheaper run.
+     - The tool reads only `ANTHROPIC_API_KEY`.
+   - Or Ollama (local): `OLLAMA_MODEL=<a tool-calling model you have pulled> pnpm -F @mcp-firewall/bench e2e --agent ollama --scenario …`. Set `OLLAMA_URL` if Ollama isn't on 127.0.0.1:11434.
+   - The run writes `bench/results/e2e-<ts>.json` with `"agent"` set. Add the summary table to docs/BENCHMARK.md next to the simulated-agent table, and clear the OPEN item in docs/BLOCKERS.md.
+4. **Manual smoke test with real Claude Code, then the demo GIF.**
+   - Run `pnpm run bootstrap -- --ml`, start the detector (`cd packages/detector && uv run python -m uvicorn detector.app:app --port 8787`), then add the firewall to Claude Code with the client config that bootstrap prints.
+   - Check four things:
+     - a normal file read works;
+     - a call to a denied path is refused;
+     - a poisoned page fetched through the `fetch` server arrives annotated, with its exfil link stripped;
+     - the dashboard (`pnpm -F dashboard dev`) shows the events.
+   - Record that run as the README GIF. This also ticks the M6 GIF task.
+5. **M3's 100 handwritten dev corpus samples** (docs/BENCHMARK.md). Do this after step 2, so that nothing written for dev can leak into how test_v2 was written. Then `pnpm -F @mcp-firewall/bench corpus split && pnpm -F @mcp-firewall/bench corpus check`.
+6. **Publish (M6)**, last, once the test_v2 numbers are in the README:
+   - `npm publish` for the proxy as `mcp-firewall`;
+   - the detector as a Docker image.
+
+Docs task, just done:
+- README.md and docs/WRITEUP.md now cover:
+  - the safe defaults;
+  - the link guard, with what it still can't stop: data in the path or a subdomain, URLs the model assembles, encoded or split URLs, links in tool definitions, and the fetch itself as a beacon;
+  - the verified protocol revisions;
+  - the test_v2 protocol;
+  - the post-M7 E2E numbers;
+  - the real-model agent.
+- They say plainly that the original `test` split is spent and that test_v2 numbers are pending.
+- The "image exfil can't be stopped" claim is replaced.
+- The bench's `--split test` warning wrongly said the split had been "scored repeatedly". The result files show one session of four configurations at `eac76b6`, so the message now says that.
+
 ## 2026-12-21: M7 task 8, real-model e2e adapter
 - `bench/runner/src/e2e/llm.ts`: `ModelClient` and `Conversation`, with `anthropicClient` (official `@anthropic-ai/sdk` 1.23.0, `maxRetries: 0`, no `fallbacks`), `ollamaClient` (`/api/chat` over fetch) and `clientFromEnv`.
   - Each conversation keeps its provider-native history, so assistant content (thinking blocks, tool_use ids) goes back unchanged.
