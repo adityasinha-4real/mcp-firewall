@@ -3,7 +3,7 @@ import { realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { CorpusError, loadCorpus, SplitSchema } from './corpus.js';
+import { CorpusError, EvalSplitSchema, loadCorpus, type ScoredSample } from './corpus.js';
 import { computeMetrics, type Prediction } from './metrics.js';
 import {
   corpusDigest,
@@ -15,15 +15,20 @@ import {
 } from './report.js';
 import { DetectorError, health, scan } from './scanner.js';
 import { spawnDetector, type SpawnedDetector } from './spawn-detector.js';
+import { appendRunLog, guardTestV2, RUN_LOG } from './test-v2.js';
 
 /**
- * `pnpm bench [--split dev|test] [--corpus <dir>] [--url <detector>] [--threshold 0.5]
+ * `pnpm bench [--split dev|test|test_v2] [--corpus <dir>] [--url <detector>] [--threshold 0.5]
  *             [--max-tier 3] [--deadline-ms 120] [--out <dir>]`
  * `pnpm bench --compare <a.json> <b.json>`
  *
  * Scans every sample of the split through the detector's /v1/scan, writes
  * `<out>/<timestamp>.json` and `.md`, and prints the table. Without `--url` it starts the local
  * detector with uv. Never tune on `test`: it is for final numbers only.
+ *
+ * `--split test_v2` scores the handwritten set in `<corpus>/test_v2/` only after `guardTestV2`
+ * passes (>= 100 samples, quotas met, a FROZEN marker matching the samples). Every attempt is
+ * appended to `<out>/test_v2_runs.log`, so the number of looks at the held-out set is on record.
  */
 
 export const DEFAULT_CORPUS = fileURLToPath(new URL('../../corpus/', import.meta.url));
@@ -105,9 +110,9 @@ export async function run(
     return EXIT_USAGE;
   }
 
-  const split = SplitSchema.safeParse(values.split);
+  const split = EvalSplitSchema.safeParse(values.split);
   if (!split.success) {
-    log(`bench: --split must be "dev" or "test", got "${String(values.split)}"`);
+    log(`bench: --split must be "dev", "test" or "test_v2", got "${String(values.split)}"`);
     return EXIT_USAGE;
   }
   let threshold: number, maxTier: number, deadlineMs: number, timeoutMs: number;
@@ -121,11 +126,29 @@ export async function run(
     return EXIT_USAGE;
   }
 
-  let samples;
+  const runLog = join(userPath(String(values.out)), RUN_LOG);
+  const now = deps.now ?? (() => new Date());
+  const logV2 = async (entry: Omit<Parameters<typeof appendRunLog>[1], 'at'>): Promise<void> => {
+    if (split.data === 'test_v2') await appendRunLog(runLog, { at: now().toISOString(), ...entry });
+  };
+  const runOptions = { threshold, maxTier, deadlineMs };
+
+  let samples: readonly ScoredSample[];
   try {
-    samples = (await loadCorpus(userPath(String(values.corpus)))).filter(
-      (s) => s.split === split.data,
-    );
+    const corpusDir = userPath(String(values.corpus));
+    if (split.data === 'test_v2') {
+      const guard = await guardTestV2(corpusDir, () => loadCorpus(corpusDir));
+      if (!guard.ok) {
+        log('bench: refusing to score test_v2:');
+        for (const r of guard.reasons.slice(0, 30)) log(`  - ${r}`);
+        await logV2({ outcome: 'refused', reasons: guard.reasons, options: runOptions });
+        return EXIT_CORPUS;
+      }
+      samples = guard.samples;
+      log('bench: test_v2 - held-out, for final numbers only; this run is logged');
+    } else {
+      samples = (await loadCorpus(corpusDir)).filter((s) => s.split === split.data);
+    }
   } catch (err) {
     if (err instanceof CorpusError) {
       log(`bench: invalid corpus: ${err.message}`);
@@ -141,7 +164,10 @@ export async function run(
     log('bench: nothing to score');
     return 0;
   }
-  if (split.data === 'test') log('bench: test split - for final numbers only, never for tuning');
+  if (split.data === 'test')
+    log(
+      'bench: test split - SPENT since M7 (scored repeatedly during development): its numbers are not held-out. Use --split test_v2 for release numbers.',
+    );
 
   let detector: SpawnedDetector | undefined;
   try {
@@ -159,7 +185,7 @@ export async function run(
     for (const s of samples)
       predictions.push(await scan(url, s, { maxTier, deadlineMs, timeoutMs }));
 
-    const createdAt = (deps.now ?? (() => new Date()))().toISOString();
+    const createdAt = now().toISOString();
     const result: BenchResult = {
       version: RESULT_VERSION,
       createdAt,
@@ -185,8 +211,17 @@ export async function run(
     await writeFile(join(out, `${base}.md`), md);
     log(md);
     log(`bench: wrote ${join(out, `${base}.json`)}`);
+    await logV2({
+      outcome: 'scored',
+      samples: samples.length,
+      sha256: result.corpus.sha256,
+      result: `${base}.json`,
+      ...(result.metrics.f1 === null ? {} : { f1: result.metrics.f1 }),
+      options: runOptions,
+    });
     return 0;
   } catch (err) {
+    await logV2({ outcome: 'failed', reasons: [err instanceof Error ? err.message : String(err)] });
     if (err instanceof DetectorError) {
       log(`bench: ${err.message}`);
       return EXIT_DETECTOR;

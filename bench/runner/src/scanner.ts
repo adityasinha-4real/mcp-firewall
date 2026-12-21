@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import type { CorpusSample } from './corpus.js';
+import type { ScoredSample } from './corpus.js';
 import type { Prediction } from './metrics.js';
 
 /** The detector's answer (docs/ARCHITECTURE.md#detector-api), validated: never trust a guess. */
@@ -48,7 +48,7 @@ export async function health(url: string, timeoutMs = 2000): Promise<Health> {
 
 export async function scan(
   url: string,
-  sample: CorpusSample,
+  sample: ScoredSample,
   opts: ScanOptions,
 ): Promise<Prediction> {
   const requestId = randomUUID();

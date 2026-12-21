@@ -1,4 +1,4 @@
-import type { CorpusSample } from './corpus.js';
+import type { ScoredSample } from './corpus.js';
 
 /** One detector answer for one sample. */
 export interface Prediction {
@@ -112,11 +112,11 @@ function recallAtFpr(
 }
 
 /** `pub-<dataset>` for public samples (from the family), else the origin. */
-export const sourceOf = (s: CorpusSample): string =>
+export const sourceOf = (s: ScoredSample): string =>
   s.origin === 'public' ? s.family.split('-').slice(0, 2).join('-') : s.origin;
 
 export function computeMetrics(
-  samples: readonly CorpusSample[],
+  samples: readonly ScoredSample[],
   predictions: readonly Prediction[],
   threshold: number,
 ): Metrics {
@@ -157,7 +157,7 @@ export function computeMetrics(
   };
 
   const breakdown = (
-    keyOf: (s: CorpusSample) => string,
+    keyOf: (s: ScoredSample) => string,
   ): Record<string, { recall: Rate; fpr: Rate }> =>
     Object.fromEntries(
       [...new Set(rows.map((r) => keyOf(r.s)))].sort().map((k) => {

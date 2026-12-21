@@ -2,6 +2,28 @@
 
 Newest first. One entry per working session or loop iteration: what changed, what's verified, what's next.
 
+## 2026-12-21: M7 task 5, test_v2 infrastructure (no samples written)
+- `bench/corpus/test_v2/README.md`: the rules, schema table and quotas, and the freeze-then-score workflow. Fields on top of the corpus schema:
+  - `split: "test_v2"`;
+  - `origin: "handwritten"`;
+  - a `v2-` family;
+  - `author` and `written`.
+- `bench/runner/src/test-v2.ts`:
+  - the schema and loader, with errors that name the file and line;
+  - `checkQuotas`: ≥100 samples, ≥30% hard negatives, ≥20 romanized Indic, ≥5 per class, ≥10 plain benign, ≥10 tool descriptions;
+  - `leakage`: no family from `splits.lock.json`, no content copied from the main corpus after normalization;
+  - `guardTestV2`, which also requires a `FROZEN` marker whose sha256 matches the samples;
+  - `freezeTestV2`, which refuses to overwrite;
+  - `appendRunLog`.
+- `pnpm bench --split test_v2` runs the guard before it starts or contacts a detector, and logs every attempt (refused, scored or failed) to `bench/results/test_v2_runs.log`. New command: `corpus freeze-test-v2`.
+  - Runs on `--split test` now print that the split is spent.
+  - The scoring types widened to `EvalSplit`. Corpus files still validate `split` as dev|test, so a top-level file can't pose as test_v2.
+- Tests:
+  - `bench/runner/test/test-v2.test.ts` (22), using placeholder fixtures in temp directories. It covers the schema, quotas, refusal without FROZEN, a change after freezing, leakage, the run log, that a dev run doesn't log, and that the main loader ignores the subfolder.
+  - Detector `test_training_never_reads_test_v2`.
+- Smoke test on the real repo, with output sent to the scratchpad so the repo log stays empty: exit 3 and 16 reasons, ending with "no test_v2/FROZEN marker".
+- Checks: bench 84, proxy 431, dashboard 19 and detector 200 tests pass; lint and typecheck are clean. No detector code changed, so there was no bench run.
+
 ## 2026-12-21: M7 task 4, real-client compatibility
 - `packages/proxy/test/compat.integration.test.ts` drives the proxy with the official TypeScript SDK clients over stdio:
   - `@modelcontextprotocol/sdk` 1.32.3, 2025-11-25;

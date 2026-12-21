@@ -119,6 +119,16 @@ Per-class recall, ours (tiers 0–3) vs protectai: A1 59 vs 55, A2 59 vs **90**,
 - **Misses:** Hinglish 0/3 at every tier, A10 41%, A6 55%, A2 59%, and A1 only 59% on test synthetic families, against 98% on dev.
 - p95 83 ms is within the 150 ms ML budget; heuristics alone, 3.0 ms, are within the 30 ms tier budget.
 
+## Held-out set v2 (`test_v2`, M7)
+The `test` split above is **spent**: it was scored more than once during development, so its numbers can't be reported as held-out. Release numbers come from `test_v2`, a handwritten set in `bench/corpus/test_v2/`. Its README covers the schema, quotas and workflow. **test_v2 numbers are pending:** the set hasn't been written yet.
+- `pnpm bench --split test_v2` refuses to run unless all of these hold:
+  - at least 100 samples, each valid with `origin: handwritten`;
+  - the quotas are met: ≥30% hard negatives, ≥20 Hinglish or romanized-Indic samples, ≥5 per class, ≥10 plain benign, ≥10 tool descriptions;
+  - no family appears in `splits.lock.json` and no content is copied from the main corpus;
+  - `test_v2/FROZEN` names the sha256 of exactly these samples (`pnpm -F @mcp-firewall/bench corpus freeze-test-v2`).
+- Every attempt, refused or scored, is appended to `bench/results/test_v2_runs.log` with the time, sample count, hash, result file and F1.
+- Every other loader (bench dev/test, `corpus` commands, `packages/detector/training`) reads only the top level of `bench/corpus/`. Tests in bench and the detector check that.
+
 ## End-to-end attack success (M5)
 `pnpm -F bench e2e [--detector-url URL] [--scenario ID]...` (`bench/runner/src/e2e/`). It writes `bench/results/e2e-<ts>.json`, and with `MCPFW_ML=off` the spawned detector runs tiers 0–1 only.
 

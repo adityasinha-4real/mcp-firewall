@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import type { CorpusSample, Split } from './corpus.js';
+import { EvalSplitSchema, type EvalSplit, type ScoredSample } from './corpus.js';
 import type { Metrics, Prediction, Rate } from './metrics.js';
 import type { Health } from './scanner.js';
 
@@ -9,7 +9,7 @@ export const RESULT_VERSION = 1;
 export interface BenchResult {
   readonly version: typeof RESULT_VERSION;
   readonly createdAt: string;
-  readonly split: Split;
+  readonly split: EvalSplit;
   readonly corpus: { readonly samples: number; readonly sha256: string };
   readonly detector: { readonly url: string; readonly spawned: boolean; readonly health: Health };
   readonly options: {
@@ -26,7 +26,7 @@ export interface BenchResult {
 const ResultFileSchema = z.looseObject({
   version: z.literal(RESULT_VERSION),
   createdAt: z.string(),
-  split: z.enum(['dev', 'test']),
+  split: EvalSplitSchema,
   corpus: z.looseObject({ samples: z.int(), sha256: z.string() }),
   options: z.looseObject({ threshold: z.number() }),
   metrics: z.looseObject({}),
@@ -39,7 +39,7 @@ export function parseResult(json: unknown): BenchResult {
 }
 
 /** Identity of the evaluated samples: ids and content, in id order. */
-export function corpusDigest(samples: readonly CorpusSample[]): string {
+export function corpusDigest(samples: readonly ScoredSample[]): string {
   const h = createHash('sha256');
   for (const s of [...samples].sort((a, b) => (a.id < b.id ? -1 : 1)))
     h.update(`${s.id}\u0000${s.label}\u0000${s.content}\u0000`);

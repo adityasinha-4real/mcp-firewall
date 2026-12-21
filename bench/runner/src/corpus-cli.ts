@@ -10,6 +10,7 @@ import {
   type CorpusSample,
   type Split,
 } from './corpus.js';
+import { freezeTestV2 } from './test-v2.js';
 import {
   generateSynthetic,
   generateSyntheticToolDesc,
@@ -163,7 +164,17 @@ export async function corpusCommand(
     for (const line of summary(samples)) log(`  ${line}`);
     return 0;
   }
-  log('usage: corpus <gen|split|check>');
+  if (cmd === 'freeze-test-v2') {
+    // Hashes the handwritten test_v2 set and writes test_v2/FROZEN. Never edits a sample.
+    const res = await freezeTestV2(dir, () => loadCorpus(dir));
+    if (!res.ok) {
+      for (const r of res.reasons.slice(0, 30)) log(`corpus: test_v2 not frozen: ${r}`);
+      return 1;
+    }
+    log(`corpus: test_v2 frozen (${res.line})`);
+    return 0;
+  }
+  log('usage: corpus <gen|split|check|freeze-test-v2>');
   return 2;
 }
 

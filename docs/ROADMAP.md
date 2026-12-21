@@ -63,7 +63,7 @@ Work top to bottom. Each milestone ends with something you can demo.
 - [x] Real-client compatibility test: drive the proxy with the official MCP TypeScript SDK
       *client* (not only our schemas), over stdio and HTTP, for each protocol revision we
       claim to support. Record which revisions are verified in README.md.
-- [ ] test-v2 infrastructure: `bench/corpus/test_v2/` with a README for how handwritten
+- [x] test-v2 infrastructure: `bench/corpus/test_v2/` with a README for how handwritten
       samples are written (schema, required fields, class quotas including >= 20
       Hinglish/romanized-Indic samples, at least 30% hard negatives). Add a bench flag
       `--split test_v2` with a guard: it refuses to run unless the samples count >= 100 and

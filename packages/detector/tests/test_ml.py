@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 import time
 import uuid
@@ -335,3 +336,17 @@ def test_threshold_at_fpr_keeps_fpr_at_or_below_the_target() -> None:
     for f in (0.01, 0.05, 0.2):
         t = tc.threshold_at_fpr(scores, y, f)
         assert (scores[~y] >= t).mean() <= f
+
+
+def test_training_never_reads_test_v2(tmp_path: Path) -> None:
+    """test_v2 (M7) lives in a subfolder; the training loader reads the top level only."""
+    row = {"id": "d1", "split": "dev", "label": "benign", "content": "x", "family": "f"}
+    (tmp_path / "main.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
+    (tmp_path / "test_v2").mkdir()
+    held = {**row, "id": "v2-1", "split": "test_v2"}
+    (tmp_path / "test_v2" / "held.jsonl").write_text(json.dumps(held) + "\n", encoding="utf-8")
+    samples = tc.load_corpus(tmp_path)
+    assert [s["id"] for s in samples] == ["d1"]
+    assert tc.dev_only([*samples, held]) == samples
+    with pytest.raises(tc.TestSplitError):
+        tc.assert_dev([held])
