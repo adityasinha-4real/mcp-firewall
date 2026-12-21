@@ -2,6 +2,22 @@
 
 Newest first. One entry per working session or loop iteration: what changed, what's verified, what's next.
 
+## 2026-12-21: M7 task 4, real-client compatibility
+- `packages/proxy/test/compat.integration.test.ts` drives the proxy with the official TypeScript SDK clients over stdio:
+  - `@modelcontextprotocol/sdk` 1.32.3, 2025-11-25;
+  - `@modelcontextprotocol/client` 2.6.0, legacy handshake (2025-11-25);
+  - the same v2 client pinned to 2026-07-28 (`server/discover`, stateless).
+- The upstream is `test/compat-server.ts`, built with the official v2 server SDK (`@modelcontextprotocol/server` 2.6.0, new devDependency). It runs over stdio (`serveStdio`, which picks the era per connection) and over Streamable HTTP (`createMcpHandler`). That is 3 clients × 2 transports.
+- Each run:
+  - checks the negotiated revision (v2);
+  - lists and calls tools, reads a resource and gets a prompt;
+  - checks that the SDK accepts what the firewall writes: a denied call, a blocked result and a stripped link.
+- **Bug found and fixed:** 2026-07-28 over Streamable HTTP failed with `-32020`, because the proxy never sent the body-derived headers the 2026-07-28 binding requires (`Mcp-Method`, `Mcp-Name`, `Mcp-Param-*`).
+  - `transport/mcp-headers.ts` derives them as the SDK client does (same name table, base64 for non-ASCII values, `x-mcp-header` declarations learned from relayed `tools/list` results).
+  - `test/mcp-headers.test.ts` adds 10 tests, including header-injection safety. Rationale: docs/DECISIONS.md.
+- The README has a "Protocol compatibility" table: 2025-11-25 and 2026-07-28 are verified over both upstream transports. Older revisions pass through but aren't SDK-tested, and the client side is stdio only.
+- Checks: proxy 431, bench 62, dashboard 19 and detector 199 tests pass; lint and typecheck are clean.
+
 ## 2026-12-21: M7 task 3, clean-install CI job
 - New CI job `clean-install`, on ubuntu-latest and windows-latest with nothing cached:
   1. fresh checkout;

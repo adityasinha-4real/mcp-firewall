@@ -60,7 +60,7 @@ Work top to bottom. Each milestone ends with something you can demo.
 - [x] Clean-install CI job: on ubuntu and windows, fresh checkout, `pnpm run bootstrap`
       (no --ml), then a smoke test that runs the proxy against server-filesystem and makes
       one tools/list and one tools/call. This job must catch undeclared dependencies.
-- [ ] Real-client compatibility test: drive the proxy with the official MCP TypeScript SDK
+- [x] Real-client compatibility test: drive the proxy with the official MCP TypeScript SDK
       *client* (not only our schemas), over stdio and HTTP, for each protocol revision we
       claim to support. Record which revisions are verified in README.md.
 - [ ] test-v2 infrastructure: `bench/corpus/test_v2/` with a README for how handwritten

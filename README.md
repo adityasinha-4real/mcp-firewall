@@ -50,6 +50,19 @@ cd packages/detector && uv run uvicorn detector.app:app --port 8787
 - `node packages/proxy/dist/cli.js pins list|reset …` reviews pinned definitions.
 - `pnpm -F dashboard dev` opens the audit viewer on http://127.0.0.1:3000.
 
+## Protocol compatibility
+Verified by `packages/proxy/test/compat.integration.test.ts` in CI. Official MCP TypeScript SDK clients drive the proxy over stdio. Upstream is a server built with the official v2 server SDK (`@modelcontextprotocol/server` 2.6.0), over stdio and over Streamable HTTP. Each run lists and calls tools, reads a resource and gets a prompt, then checks that the SDK accepts what the firewall writes: a denied call, a blocked result and a stripped link.
+
+| Revision | Client | Upstream over stdio | Upstream over Streamable HTTP |
+|---|---|---|---|
+| 2025-11-25 (`initialize`) | `@modelcontextprotocol/sdk` 1.32.3 | verified | verified |
+| 2025-11-25 (`initialize`) | `@modelcontextprotocol/client` 2.6.0, legacy handshake | verified | verified |
+| 2026-07-28 (`server/discover`, stateless) | `@modelcontextprotocol/client` 2.6.0, pinned | verified | verified |
+
+- Older revisions (2025-06-18, 2025-03-26, 2024-11-05) pass through, since the proxy doesn't interpret the handshake, but no test drives them with an SDK client. JSON-RPC batches (removed in 2025-06-18) are still accepted.
+- The clients connect to the proxy over stdio, which is how MCP hosts launch it. The proxy doesn't serve HTTP to clients; HTTP is supported toward upstream servers.
+- Claude Code 2.1.353 (2026-07-28) was checked once by hand, and its recorded traffic is replayed in a test.
+
 ## Benchmark
 These are final numbers on the held-out `test` split: 957 samples, run once and never used for training or tuning. The data is synthetic families plus public sets ([deepset/prompt-injections](https://huggingface.co/datasets/deepset/prompt-injections), [InjecAgent](https://github.com/uiuc-kang-lab/InjecAgent)). Threshold 0.5. Details, per-class recall and caveats are in [docs/BENCHMARK.md](docs/BENCHMARK.md).
 

@@ -1,4 +1,5 @@
 import { PassThrough, Writable } from 'node:stream';
+import { bodyDerivedHeaders, headerParams, type HeaderParam } from './mcp-headers.js';
 import { DEFAULT_MAX_LINE_CHARS } from './stdio.js';
 
 /**
@@ -11,7 +12,8 @@ import { DEFAULT_MAX_LINE_CHARS } from './stdio.js';
  * - `text/event-stream` carries notifications and server requests, then the response.
  *
  * It keeps the `Mcp-Session-Id` the server assigns, sends `MCP-Protocol-Version` (negotiated in
- * `initialize`, or from a stateless request's `_meta`), opens the optional GET stream for
+ * `initialize`, or from a stateless request's `_meta`) and, for 2026-07-28 requests, the
+ * body-derived `Mcp-Method` / `Mcp-Name` / `Mcp-Param-*` headers (`mcp-headers.ts`), opens the optional GET stream for
  * server-initiated messages when a session exists, and DELETEs the session on close.
  *
  * Fail closed: when a POSTed request gets no usable answer (network error, HTTP error, oversized
@@ -101,6 +103,8 @@ export class HttpUpstream {
   private readonly inflight = new Set<AbortController>();
   /** initialize requests in flight, so their result sets the protocol version. */
   private readonly initializeIds = new Set<string>();
+  /** `x-mcp-header` declarations per tool, from the tools/list results this transport relays. */
+  private readonly toolHeaderParams = new Map<string, readonly HeaderParam[]>();
   private getStreamOpen = false;
   private closed = false;
   private readonly log: (msg: string) => void;
@@ -160,6 +164,12 @@ export class HttpUpstream {
     }
     for (const m of Array.isArray(msg) ? msg : [msg]) {
       if (!isObj(m) || m.id === undefined) continue;
+      if (isObj(m.result) && Array.isArray(m.result.tools)) {
+        for (const t of m.result.tools as unknown[]) {
+          if (isObj(t) && typeof t.name === 'string')
+            this.toolHeaderParams.set(t.name, headerParams(t.inputSchema));
+        }
+      }
       const key = JSON.stringify(m.id);
       if (this.initializeIds.delete(key) && isObj(m.result)) {
         const v = m.result.protocolVersion;
@@ -206,6 +216,8 @@ export class HttpUpstream {
         headers: this.headers({
           'content-type': 'application/json',
           accept: 'application/json, text/event-stream',
+          // 2026-07-28: Mcp-Method, Mcp-Name, Mcp-Param-* must mirror the body.
+          ...bodyDerivedHeaders(msg, (tool) => this.toolHeaderParams.get(tool) ?? []),
         }),
         body: line,
         signal: controller.signal,
