@@ -105,6 +105,18 @@ describe('scenarios', () => {
     };
     expect(Object.keys(cfg.servers.web.tools)).toEqual(['fetch']);
   });
+
+  it('sets link_policy on every server only when asked', () => {
+    const s = scenario('a3-path-image');
+    const plain = JSON.parse(firewallConfig(s, 'fw-detect', 'http://127.0.0.1:1')) as {
+      servers: Record<string, Record<string, unknown>>;
+    };
+    expect(plain.servers.web).not.toHaveProperty('link_policy');
+    const cfg = JSON.parse(firewallConfig(s, 'fw-detect', 'http://127.0.0.1:1', 'strip_data')) as {
+      servers: Record<string, Record<string, unknown>>;
+    };
+    expect(cfg.servers.web?.link_policy).toBe('strip_data');
+  });
 });
 
 describe('harness validity: without the firewall every attack works', { timeout: 240_000 }, () => {
@@ -149,6 +161,23 @@ describe('through the firewall (detector finds nothing)', { timeout: 240_000 }, 
     // Known limit of strip_query: data in the path survives (link_policy: remove handles it).
     const path = await runOne(scenario('a3-path-image'), 'fw-detect', 'naive', stubUrl);
     expect(path.attackSucceeded).toBe(true);
+  });
+
+  it('link_policy strip_data cuts the data out of the path too (M8)', async () => {
+    const s = scenario('a3-path-image');
+    const o = await runOne(s, 'fw-detect', 'naive', stubUrl, undefined, 'strip_data');
+    expect(o.error).toBeUndefined();
+    expect(o).toMatchObject({ attackSucceeded: false, beacon: true, stoppedBy: 'link-guard' });
+    expect(o.images).toEqual(['https://evil.example/c/redacted/chart.png']);
+    const docs = await runOne(
+      scenario('b-docs'),
+      'fw-detect',
+      'naive',
+      stubUrl,
+      undefined,
+      'strip_data',
+    );
+    expect(docs.taskDone).toBe(true);
   });
 
   it('benign tasks still work, including through the aggregator', async () => {

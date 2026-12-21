@@ -71,6 +71,16 @@ describe('config loader: valid files', () => {
     });
   });
 
+  it('accepts every link_policy, strip_data included', () => {
+    for (const policy of ['strip_query', 'strip_data', 'remove', 'annotate']) {
+      const config = parseConfig(
+        `version: 1\nservers:\n  web:\n    command: npx\n    link_policy: ${policy}\n`,
+        'links.yaml',
+      );
+      expect(config.servers.web?.link_policy).toBe(policy);
+    }
+  });
+
   it('fills defaults and fails closed when the detector section is omitted', () => {
     const config = parseConfig('version: 1\nservers:\n  fs:\n    command: npx\n', 'minimal.yaml');
     expect(config.detector).toEqual({

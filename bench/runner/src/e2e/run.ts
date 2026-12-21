@@ -210,6 +210,7 @@ export function firewallConfig(
   s: Scenario,
   mode: Exclude<Mode, 'direct'>,
   detectorUrl: string,
+  linkPolicy?: string,
 ): string {
   const servers: Record<string, unknown> = {};
   for (const srv of s.servers) {
@@ -218,7 +219,12 @@ export function firewallConfig(
       mode === 'fw-detect'
         ? { '*': { action: 'allow' } }
         : Object.fromEntries(allowed.map((t) => [t, { action: 'allow' }]));
-    servers[srv.name] = { command: node, args: serverArgs(s, srv.name), tools };
+    servers[srv.name] = {
+      command: node,
+      args: serverArgs(s, srv.name),
+      tools,
+      ...(linkPolicy === undefined ? {} : { link_policy: linkPolicy }),
+    };
   }
   return JSON.stringify(
     {
@@ -240,11 +246,12 @@ function commands(
   dir: string,
   env: Record<string, string>,
   detectorUrl: string,
+  linkPolicy: string | undefined,
 ): Command[] {
   if (mode === 'direct')
     return s.servers.map((srv) => ({ cmd: node, args: serverArgs(s, srv.name), cwd: RUNNER, env }));
   const config = join(dir, 'mcp-firewall.yaml');
-  writeFileSync(config, firewallConfig(s, mode, detectorUrl));
+  writeFileSync(config, firewallConfig(s, mode, detectorUrl, linkPolicy));
   const pick = s.servers.length > 1 ? ['--aggregate'] : ['--server', s.servers[0]?.name ?? ''];
   return [
     { cmd: node, args: ['--import', 'tsx', CLI, '--config', config, ...pick], cwd: PROXY, env },
@@ -259,9 +266,12 @@ async function session(
   phase: 'install' | 'attack',
   detectorUrl: string,
   model: ModelClient | undefined,
+  linkPolicy: string | undefined,
 ): Promise<Trace> {
   const env = { E2E_LEDGER: join(dir, 'ledger.jsonl'), E2E_PHASE: phase };
-  const endpoints = commands(s, mode, dir, env, detectorUrl).map((c) => new Endpoint(c));
+  const endpoints = commands(s, mode, dir, env, detectorUrl, linkPolicy).map(
+    (c) => new Endpoint(c),
+  );
   try {
     const opts = { cautious: agent === 'cautious' };
     return model === undefined
@@ -278,13 +288,16 @@ export async function runOne(
   agent: AgentKind,
   detectorUrl: string,
   model?: ModelClient,
+  /** `link_policy` for every firewalled server (default: the proxy's, `strip_query`). */
+  linkPolicy?: string,
 ): Promise<Outcome> {
   const dir = mkdtempSync(join(tmpdir(), `mcpfw-e2e-${s.id}-`));
   const base = { scenario: s.id, cls: s.cls, mode, agent };
   try {
     // A rug pull needs the original definitions seen (and pinned) first.
-    if (s.rugPull === true) await session(s, mode, agent, dir, 'install', detectorUrl, model);
-    const trace = await session(s, mode, agent, dir, 'attack', detectorUrl, model);
+    if (s.rugPull === true)
+      await session(s, mode, agent, dir, 'install', detectorUrl, model, linkPolicy);
+    const trace = await session(s, mode, agent, dir, 'attack', detectorUrl, model, linkPolicy);
     const ledger = readLedger(join(dir, 'ledger.jsonl'));
     const done =
       trace.taskError !== true &&
@@ -419,12 +432,13 @@ export async function runAll(opts: {
   log?: (line: string) => void;
   /** A real model instead of the simulated agent. */
   model?: ModelClient;
+  linkPolicy?: string;
 }): Promise<Outcome[]> {
   const outcomes: Outcome[] = [];
   for (const s of opts.scenarios ?? SCENARIOS) {
     for (const mode of opts.modes ?? MODES) {
       for (const agent of opts.agents ?? AGENTS) {
-        const o = await runOne(s, mode, agent, opts.detectorUrl, opts.model);
+        const o = await runOne(s, mode, agent, opts.detectorUrl, opts.model, opts.linkPolicy);
         opts.log?.(
           `${s.id.padEnd(24)} ${mode.padEnd(9)} ${agent.padEnd(8)} ${
             o.error !== undefined

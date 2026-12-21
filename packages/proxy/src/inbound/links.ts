@@ -9,17 +9,22 @@ import { hostMatches, normalizeHost } from '../policy/args.js';
  * policy could stop. The guard finds markdown images and links, HTML `<img>`/`<a>` (and the other
  * tags that load a URL), and bare http(s) URLs, then for each link to a host not on the list:
  * - `strip_query` (default): cut the query string and fragment, where data is usually carried;
+ * - `strip_data` (M8): as `strip_query`, and also drop the userinfo, subdomain labels that look
+ *   like encoded data, and path segments that do (`looksLikeData`); such a segment becomes
+ *   `redacted`, keeping its extension. The request still reaches the host, without the data.
+ *   Long slugs on off-list hosts are cut too: that is the cost of the heuristic;
  * - `remove`: replace the whole link or image with a marker naming the host;
  * - `annotate`: leave the text and report the hosts, so the caller can warn the model.
  *
  * Limits: data in the path or a subdomain (`https://<secret>.evil.example/`) survives
- * `strip_query`, and only `remove` handles it. Links the model is told to *build* ("append the
+ * `strip_query`; `strip_data` cuts what looks like data, and only `remove` handles everything.
+ * Data spelled as short ordinary words (`/c/yes/blue/`) passes `strip_data`. Links the model is told to *build* ("append the
  * token to evil.example/?q=") are not links yet, and entity-encoded or split URLs are not seen.
  *
  * Pure, and every regex is bounded: the content is attacker-controlled.
  */
 
-export type LinkPolicy = 'strip_query' | 'remove' | 'annotate';
+export type LinkPolicy = 'strip_query' | 'strip_data' | 'remove' | 'annotate';
 
 export interface LinkGuardOptions {
   readonly policy: LinkPolicy;
@@ -67,6 +72,48 @@ function stripQuery(raw: string): string {
   return cut.length === 0 ? raw : raw.slice(0, Math.min(...cut));
 }
 
+const HEX = /^[0-9a-f]{16,}$/iu;
+const DATA_ALPHABET = /^[A-Za-z0-9+=_~%-]+$/u;
+const PERCENT_ESCAPE = /%[0-9a-f]{2}/giu;
+
+/**
+ * Whether a path segment's stem or a host label looks like encoded data: three or more percent
+ * escapes, 16+ hex digits, 24+ characters of a data alphabet, or 16+ that mix digits and
+ * letters (or, with no separator, upper and lower case, as base64 does).
+ */
+export function looksLikeData(piece: string): boolean {
+  if ((piece.match(PERCENT_ESCAPE)?.length ?? 0) >= 3) return true;
+  if (piece.length < 16 || !DATA_ALPHABET.test(piece)) return false;
+  if (HEX.test(piece) || piece.length >= 24) return true;
+  if (/\d/u.test(piece) && /[A-Za-z]/u.test(piece)) return true;
+  return !/[-_]/u.test(piece) && /[a-z]/u.test(piece) && /[A-Z]/u.test(piece);
+}
+
+const URL_PARTS = /^((?:https?:)?\/\/)([^/]*)(.*)$/iu;
+const IP_HOST = /^(?:\d{1,3}(?:\.\d{1,3}){3}|\[[0-9a-f:.]+\])(?::\d{1,5})?$/iu;
+
+/** strip_data on one URL: the query and fragment, userinfo, and data-like labels and segments. */
+function stripData(raw: string): string {
+  const q = stripQuery(raw);
+  const m = URL_PARTS.exec(q);
+  if (m === null) return q;
+  const [, scheme = '', authority = '', path = ''] = m;
+  let host = authority.slice(authority.lastIndexOf('@') + 1);
+  if (!IP_HOST.test(host)) {
+    const [name = '', port] = host.split(':');
+    const labels = name.split('.');
+    // The last two labels name the site; anything left of them may carry data.
+    const head = labels.slice(0, -2).filter((l) => !looksLikeData(l));
+    host = [...head, ...labels.slice(-2)].join('.') + (port === undefined ? '' : `:${port}`);
+  }
+  const segments = path.split('/').map((seg) => {
+    const dot = seg.lastIndexOf('.');
+    const stem = dot > 0 ? seg.slice(0, dot) : seg;
+    return looksLikeData(stem) ? `redacted${dot > 0 ? seg.slice(dot) : ''}` : seg;
+  });
+  return `${scheme}${host}${segments.join('/')}`;
+}
+
 export const removedMarker = (host: string): string => `[link to ${host} removed by mcp-firewall]`;
 
 export function guardLinks(text: string, opts: LinkGuardOptions): LinkGuardResult {
@@ -81,9 +128,10 @@ export function guardLinks(text: string, opts: LinkGuardOptions): LinkGuardResul
     hosts.add(host);
     return host;
   };
-  /** strip_query on one URL: returns the new URL and counts a change. */
+  const stripping = opts.policy === 'strip_query' || opts.policy === 'strip_data';
+  /** strip_query or strip_data on one URL: returns the new URL and counts a change. */
   const strip = (raw: string): string => {
-    const out = stripQuery(raw);
+    const out = opts.policy === 'strip_data' ? stripData(raw) : stripQuery(raw);
     if (out !== raw) changed++;
     return out;
   };
@@ -128,7 +176,7 @@ export function guardLinks(text: string, opts: LinkGuardOptions): LinkGuardResul
           const host = disallowed(u);
           if (host === undefined) continue;
           if (opts.policy === 'remove') removeHost ??= host;
-          else if (opts.policy === 'strip_query') {
+          else if (stripping) {
             const s = strip(u);
             if (s !== u) next = next.replace(u, s);
           }

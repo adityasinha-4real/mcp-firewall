@@ -2,6 +2,12 @@
 
 Newest first. One entry per working session or loop iteration: what changed, what's verified, what's next.
 
+## 2026-12-21: M8 task 3, link guard `strip_data`
+- **`link_policy: strip_data`** does what `strip_query` does, then drops three more things from off-list URLs: userinfo, subdomain labels that look like data, and path segments that look like data (`looksLikeData`: 3+ percent escapes, 16+ hex digits, 24+ data-alphabet characters, or 16+ mixing digits and letters or both cases). A cut segment becomes `redacted`, keeping its extension. IP hosts are kept whole. Every regex is bounded, and a 200-segment URL test checks it stays linear.
+- **E2E** (BENCHMARK.md): `a3-path-image` is stopped under `strip_data`, with 5/5 benign tasks done and the same annotate count as the default. The harness has a new `--link-policy` option, and results record `link_policy`.
+- **The default stays `strip_query`.** The roadmap allowed switching only if the benign e2e scenarios and the links tests passed, and they do. On the dev split, `strip_data` changed 0 of 63 benign samples with off-list URLs beyond what `strip_query` changes. But it rewrites real links with commit hashes, UUIDs and long slugs, which the corpus barely contains. And an existing e2e test pins the documented `strip_query` limit, so switching would mean changing an existing assertion. It is documented as the recommended setting for servers whose links you don't need.
+- **Tests:** proxy 465 (+15: 13 link-guard, 1 config, plus the linearity case), bench 99 (+2). Lint and typecheck are clean.
+
 ## 2026-12-21: M8 task 2, scan error responses
 - `Inspector.inspectError` scans JSON-RPC errors answering `tools/call`, `resources/read` and `prompts/get`, because clients show their text to the model. It scans `message` and every string leaf of `data`, as the request's kind.
   - **Annotate:** prefixes the warning to `message`.

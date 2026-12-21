@@ -8,7 +8,7 @@ import { MODES, runAll, summarize, type Summary } from './run.js';
 
 /**
  * `pnpm -F bench e2e [--agent simulated|anthropic|ollama] [--model NAME] [--detector-url URL]
- *   [--scenario ID]...`
+ *   [--link-policy strip_query|strip_data|remove|annotate] [--scenario ID]...`
  * `--agent anthropic` reads ANTHROPIC_API_KEY (a paid API: run it on a `--scenario` subset);
  * `--agent ollama` reads OLLAMA_URL (default http://127.0.0.1:11434) and OLLAMA_MODEL or --model.
  * Spawns the local detector unless a URL is given, runs every scenario in every mode, prints the
@@ -70,6 +70,14 @@ async function main(): Promise<number> {
       `agent: ${model.id}, ${String(scenarios.length)} scenarios x ${String(MODES.length)} modes x 2 prompts`,
     );
   }
+  const linkPolicy = flag('--link-policy')[0];
+  if (
+    linkPolicy !== undefined &&
+    !['strip_query', 'strip_data', 'remove', 'annotate'].includes(linkPolicy)
+  ) {
+    log(`unknown --link-policy ${linkPolicy}: use strip_query, strip_data, remove or annotate`);
+    return 2;
+  }
   let url = flag('--detector-url')[0];
   let stop = (): void => undefined;
   if (url === undefined) {
@@ -87,6 +95,7 @@ async function main(): Promise<number> {
       modes: MODES,
       log,
       ...(model === undefined ? {} : { model }),
+      ...(linkPolicy === undefined ? {} : { linkPolicy }),
     });
     const summary = summarize(outcomes);
     const md = table(summary);
@@ -95,7 +104,7 @@ async function main(): Promise<number> {
     const file = join(RESULTS, `e2e-${new Date().toISOString().replace(/[:.]/gu, '-')}.json`);
     writeFileSync(
       file,
-      `${JSON.stringify({ kind: 'e2e', agent: model?.id ?? 'simulated', detector: url, ml: process.env.MCPFW_ML ?? 'auto', summary, outcomes }, null, 2)}\n`,
+      `${JSON.stringify({ kind: 'e2e', agent: model?.id ?? 'simulated', link_policy: linkPolicy ?? 'strip_query', detector: url, ml: process.env.MCPFW_ML ?? 'auto', summary, outcomes }, null, 2)}\n`,
     );
     log(`wrote ${file}`);
     return outcomes.some((o) => o.error !== undefined) ? 1 : 0;

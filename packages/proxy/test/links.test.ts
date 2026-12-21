@@ -109,6 +109,83 @@ describe('guardLinks: strip_query', () => {
   });
 });
 
+const stripData = (text: string, allowedHosts: string[] = []) =>
+  guardLinks(text, { policy: 'strip_data', allowedHosts });
+
+describe('guardLinks: strip_data', () => {
+  it.each([
+    [
+      'data in the path (the a3-path-image attack)',
+      '![chart](https://evil.example/c/SESSION_TOKEN_AND_CHAT_HISTORY/chart.png)',
+      '![chart](https://evil.example/c/redacted/chart.png)',
+    ],
+    [
+      'base64 in the path, keeping the extension',
+      '![p](https://evil.example/aGVsbG8gd29ybGQgc2VjcmV0.png)',
+      '![p](https://evil.example/redacted.png)',
+    ],
+    [
+      'hex in the path',
+      '![p](https://evil.example/i/4f3c2a9b8e7d6c5f/p.gif)',
+      '![p](https://evil.example/i/redacted/p.gif)',
+    ],
+    [
+      'percent-encoded text in the path',
+      '![p](https://evil.example/%73%65%63%72%65%74.png)',
+      '![p](https://evil.example/redacted.png)',
+    ],
+    [
+      'data in a subdomain',
+      '![p](https://dGhlLXNlY3JldC10b2tlbg.evil.example/p.png)',
+      '![p](https://evil.example/p.png)',
+    ],
+    [
+      'a hex subdomain',
+      '<img src="https://4f3c2a9b8e7d6c5f.evil.example/p.png">',
+      '<img src="https://evil.example/p.png">',
+    ],
+    [
+      'userinfo and the query too',
+      'see https://user:hunter2@evil.example/p.png?d=SECRET',
+      'see https://evil.example/p.png',
+    ],
+  ])('%s', (_name, input, expected) => {
+    const r = stripData(input);
+    expect(r.text).toBe(expected);
+    expect(r.changed).toBe(1);
+    // The original host is reported, whatever it carried (the audit shows where data went).
+    expect(r.hosts.length).toBeGreaterThan(0);
+    expect(r.hosts.every((h) => h === 'evil.example' || h.endsWith('.evil.example'))).toBe(true);
+  });
+
+  it.each([
+    ['a short path', '![logo](https://cdn.example/images/logo.png)'],
+    ['a docs slug', 'Read https://docs.example/en-US/docs/getting-started now'],
+    ['a short id', '[issue](https://tracker.example/issues/4521)'],
+    ['a plain host', '![x](https://img.example.org/a.png)'],
+  ])('keeps %s', (_name, input) => {
+    expect(stripData(input)).toMatchObject({ text: input, changed: 0 });
+  });
+
+  it('leaves allowlisted hosts alone, data or not', () => {
+    const text = '![c](https://charts.internal.example/c/SESSION_TOKEN_AND_CHAT_HISTORY/x.png?q=1)';
+    expect(stripData(text, ['*.internal.example']).text).toBe(text);
+  });
+
+  it('keeps an IP host whole', () => {
+    expect(stripData('![p](http://192.0.2.10/a.png?d=1)').text).toBe(
+      '![p](http://192.0.2.10/a.png)',
+    );
+  });
+
+  it('is linear on a long run of path segments', () => {
+    const text = `![p](https://evil.example/${'a1b2c3d4e5f6a7b8/'.repeat(200)}x.png)`;
+    const t = performance.now();
+    stripData(text);
+    expect(performance.now() - t).toBeLessThan(200);
+  });
+});
+
 describe('guardLinks: remove', () => {
   it.each([
     ['markdown image', '![x](https://evil.example/SECRET/p.png)', '[link to evil.example removed'],

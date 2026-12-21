@@ -62,7 +62,7 @@ servers:
     # Exfil link guard (A3), on for every server: links in results to hosts not listed here lose
     # their query string and fragment. `remove` also stops data in the path or a subdomain, at the
     # cost of every off-list link; `annotate` only warns.
-    link_policy: strip_query          # strip_query | remove | annotate
+    link_policy: strip_query          # strip_query | strip_data | remove | annotate
     allowed_link_hosts: []            # e.g. ["docs.python.org", "*.wikipedia.org"]
     tools:
       fetch:

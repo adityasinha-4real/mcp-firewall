@@ -95,7 +95,7 @@ Work top to bottom. Each milestone ends with something you can demo.
       and in docs/ARCHITECTURE.md#detector-api.
 - [x] Scan error responses: the `message` and string `data` of a JSON-RPC error from a server.
       A blocked message is replaced with a notice; `code` and `id` are kept.
-- [ ] Link guard `strip_data`: as `strip_query`, and also cut path segments and subdomain labels
+- [x] Link guard `strip_data`: as `strip_query`, and also cut path segments and subdomain labels
       that look like encoded data (long base64, base64url or hex runs). Add the a3-path-image
       e2e result for it; make it the default only if every benign e2e scenario and the links
       test suite still pass.

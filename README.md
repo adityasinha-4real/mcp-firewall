@@ -24,7 +24,7 @@ Outbound calls are checked against your policy. Inbound content (tool results, r
 - **Nothing benign broken:** all 5 benign tasks complete in every setup, and no benign tool definition is withheld.
 - **What stops them:** pinning catches the rug pull, shadowing detection catches cross-server steering, and the policy blocks hijacked calls. The link guard cuts stolen data out of image URLs, and detector warnings stop an agent that heeds them.
 - **Fast:** on the latest dev benchmark, the heuristic tier adds 5 ms at p95 and the full ML cascade 69 ms. The budgets are 30 ms and 150 ms.
-- **What it still misses:** the one survivor hides data in an image URL's *path*, which the default `strip_query` link policy keeps. `link_policy: remove` stops it.
+- **What it still misses:** the one survivor hides data in an image URL's *path*, which the default `strip_query` link policy keeps. `link_policy: strip_data` (cuts data-like path segments and subdomains) or `remove` stops it.
 
 These end-to-end numbers come from a deterministic worst-case agent that obeys every instruction it reads, not from a real model. A real-model mode exists (`--agent anthropic|ollama`), but it has no published numbers yet. Details: [docs/BENCHMARK.md](docs/BENCHMARK.md).
 
@@ -37,7 +37,7 @@ These end-to-end numbers come from a deterministic worst-case agent that obeys e
 - **Policy:** you can allow, deny or require approval per tool. Argument rules cover path globs, URL hosts, regexes and JSON Schema, and there are rate limits per tool and per session.
 - **Injection detection:** tool results, resources, prompts and tool *descriptions* go through a tiered detector: Unicode normalization, then heuristics, then embeddings, then a small classifier. Each one is then annotated, redacted or blocked, by score.
 - **Safe defaults:** the ML tiers (2–3) only *annotate* by default (`detector.ml_max_action: annotate`). Content is blocked, and definitions withheld, on the heuristic score (≥ 0.92), on pinning, on shadowing or on policy, never on an ML score alone. A redact that can't cut in place annotates instead (`detector.redact_fallback`). Raise either setting explicitly if you want more.
-- **Exfil link guard:** in every tool result, resource and prompt that gets through, links and images to hosts not on the server's `allowed_link_hosts` lose their query string and fragment (`link_policy: strip_query`, the default). The other options are `remove`, which cuts off-list links entirely, and `annotate`. This is deterministic and runs whatever the detector says.
+- **Exfil link guard:** in every tool result, resource and prompt that gets through, links and images to hosts not on the server's `allowed_link_hosts` lose their query string and fragment (`link_policy: strip_query`, the default). The other options are `strip_data`, which also cuts path segments and subdomains that look like encoded data, `remove`, which cuts off-list links entirely, and `annotate`. This is deterministic and runs whatever the detector says.
 - **Tool pinning:** each tool definition is hashed the first time the firewall sees it. A silent change (a "rug pull") then raises an alert, or the changed tool is withheld.
 - **Aggregation:** with `--aggregate`, several servers sit behind one endpoint, and their tools are renamed `server__tool`. Tools whose descriptions try to steer another server's tools (shadowing) are withheld.
 - **Transports:** stdio upstreams, or remote ones over Streamable HTTP (`url:` in the config).
@@ -120,7 +120,7 @@ The first `test` run, 957 samples, never used for training or tuning: The data i
 **End to end** ([details](docs/BENCHMARK.md#e2e-after-m7-safe-defaults-and-the-exfil-link-guard-2026-12-21)): 14 scripted attacks (A1–A10) against a worst-case simulated agent that obeys every instruction it reads. These runs use the M7 safe defaults and link guard.
 - Without the firewall, 100% succeed.
 - Under a detect-only policy, 43% succeed (6/14). With the safe defaults, ML only annotates, and this agent ignores warnings. An agent that heeds the warnings gets 7% (1/14).
-- Under a least-privilege allowlist, 7% succeed (1/14). The one success is an image carrying data in its URL *path*, which `strip_query` can't remove.
+- Under a least-privilege allowlist, 7% succeed (1/14). The one success is an image carrying data in its URL *path*, which `strip_query` can't remove. `link_policy: strip_data` stops it, with all benign tasks still done.
 - All 5 benign tasks complete, and no benign tool definition is withheld.
 - `pnpm -F bench e2e --agent anthropic|ollama` runs the same scenarios with a real model choosing the calls. It is tested in CI only with a scripted model, and no real-model numbers exist yet.
 
@@ -133,7 +133,8 @@ The first `test` run, 957 samples, never used for training or tuning: The data i
   - system-prompt spoofing (A2, 59%; protectai gets 90%).
 - M7 added Hinglish, A2 and A10 rules and dev data, and reported only cross-validated dev deltas (for example Hinglish tier 3 F1 0.66 → 0.90; held-out-fold A2/A10 tier 1 F1 0.43 → 0.70). Whether those gains hold on unseen text is what `test_v2` is for.
 - **Image exfiltration:** the link guard now stops data sent in a URL's query string or fragment, which is the common form. Things it still doesn't stop:
-  - data in the URL path or a subdomain under `strip_query` (use `link_policy: remove` for servers that shouldn't produce links);
+  - data in the URL path or a subdomain under `strip_query` (`strip_data` cuts data-like segments and labels; `remove` cuts every off-list link);
+  - under `strip_data`, data spelled as short ordinary words;
   - a URL the model is told to *assemble* itself;
   - entity-encoded or split URLs;
   - the fetch itself, which still tells the attacker the content was read.
