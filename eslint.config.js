@@ -15,6 +15,7 @@ export default defineConfig(
     'packages/detector/',
     'bench/corpus/',
     'bench/results/',
+    '.smoke/',
   ]),
   js.configs.recommended,
   tseslint.configs.strictTypeChecked,
@@ -52,7 +53,7 @@ export default defineConfig(
     },
   },
   {
-    files: ['**/*.js'],
+    files: ['**/*.{js,mjs}'],
     extends: [tseslint.configs.disableTypeChecked],
   },
 );

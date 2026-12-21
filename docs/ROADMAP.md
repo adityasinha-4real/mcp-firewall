@@ -57,7 +57,7 @@ Work top to bottom. Each milestone ends with something you can demo.
       strings and fragments by default, with a `link_policy: strip_query | remove | annotate`
       option. Keep the MCP result shape valid. Add A3 regression tests, and rerun the e2e
       harness to update the A3 numbers.
-- [ ] Clean-install CI job: on ubuntu and windows, fresh checkout, `pnpm run bootstrap`
+- [x] Clean-install CI job: on ubuntu and windows, fresh checkout, `pnpm run bootstrap`
       (no --ml), then a smoke test that runs the proxy against server-filesystem and makes
       one tools/list and one tools/call. This job must catch undeclared dependencies.
 - [ ] Real-client compatibility test: drive the proxy with the official MCP TypeScript SDK

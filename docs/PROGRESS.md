@@ -2,6 +2,23 @@
 
 Newest first. One entry per working session or loop iteration: what changed, what's verified, what's next.
 
+## 2026-12-21: M7 task 3, clean-install CI job
+- New CI job `clean-install`, on ubuntu-latest and windows-latest with nothing cached:
+  1. fresh checkout;
+  2. `pnpm run bootstrap` (no `--ml`);
+  3. `pnpm --filter @mcp-firewall/proxy deploy --prod --ignore-scripts .smoke/proxy`, a copy of the proxy with only its declared runtime dependencies. better-sqlite3 ships prebuilds, so no compiler is needed;
+  4. `node scripts/smoke.mjs --cli .smoke/proxy/dist/cli.js --no-dev`.
+- `scripts/smoke.mjs` (plain Node, no dependencies; also `pnpm smoke`):
+  - Starts the detector (tiers 0–1) without uv's dev group.
+  - Runs the deployed proxy in front of `@modelcontextprotocol/server-filesystem@2.5.0` (via npx) with a block-on-failure config.
+  - Does initialize, one `tools/list` (fails if a tool is missing or withheld) and one `tools/call` (`read_text_file` must return the file).
+  - Fails fast if the proxy exits early, and tree-kills uv and python on Windows.
+- Verified here: the smoke passes in 2–3 s. With `yaml` hidden from the deployed copy (an undeclared dependency, simulated), it fails in 1.3 s with `ERR_MODULE_NOT_FOUND`.
+- Found while doing it:
+  - **Real false positives.** Tier 1 annotates two benign definitions of the real filesystem server: `append_file` scores 0.70 (exfiltration) and `create_directory` scores 0.55 (stealth). Under the safe defaults this is an annotation and nothing is withheld. Recorded as a known heuristic false positive; not tuned here.
+  - **Windows quirks.** `pnpm deploy` fails on a cross-drive absolute target on Windows (pnpm 9 joins the paths), so the deploy goes into a gitignored `.smoke/` inside the repo. Killing a `shell: true` child on Windows kills only `cmd.exe`; the detector is now spawned directly.
+- CI is verified when the milestone is pushed (`gh run list`).
+
 ## 2026-12-21: M7 task 2, exfil link guard
 - `inbound/links.ts` (pure, bounded regexes) and the wiring in the inspector are described in docs/ARCHITECTURE.md (Exfil link guard).
   - Per-server config: `allowed_link_hosts` and `link_policy: strip_query | remove | annotate`, with `strip_query` the default and on whenever there's a config.

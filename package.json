@@ -18,7 +18,8 @@
     "typecheck:py": "uv run --directory packages/detector python -m mypy detector tests",
     "format": "prettier --write .",
     "bench": "pnpm -F bench start",
-    "bootstrap": "bash scripts/bootstrap.sh"
+    "bootstrap": "bash scripts/bootstrap.sh",
+    "smoke": "node scripts/smoke.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

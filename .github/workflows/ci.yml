@@ -45,3 +45,29 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run mypy detector tests
       - run: uv run pytest
+
+  # A fresh checkout with nothing cached, set up the way a user would, then the proxy from a
+  # production-only copy (`pnpm deploy --prod`: declared runtime dependencies only) and the
+  # detector without its dev group. An import of anything undeclared fails here.
+  clean-install:
+    name: clean install + smoke (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: astral-sh/setup-uv@v7
+      - run: pnpm run bootstrap
+      - name: production-only copy of the proxy
+        run: pnpm --filter @mcp-firewall/proxy deploy --prod --ignore-scripts .smoke/proxy
+      - name: smoke test (tools/list + tools/call through the firewall)
+        run: node scripts/smoke.mjs --cli .smoke/proxy/dist/cli.js --no-dev

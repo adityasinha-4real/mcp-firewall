@@ -33,3 +33,6 @@ next-env.d.ts
 
 # hypothesis example database
 .hypothesis/
+
+# clean-install smoke test (pnpm deploy output)
+.smoke/

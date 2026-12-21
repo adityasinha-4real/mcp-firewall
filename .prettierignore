@@ -13,3 +13,4 @@ bench/results/
 packages/detector/
 # hand-aligned example policy
 policies/
+.smoke/
