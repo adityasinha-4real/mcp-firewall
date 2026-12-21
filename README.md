@@ -2,7 +2,7 @@
 
 > A policy and prompt-injection firewall for MCP tool calls. Drop it between your agent and its MCP servers.
 
-**Status:** alpha. Milestones M0–M6 are done. In M7 (hardening) only the tasks that need a human are left ([roadmap](docs/ROADMAP.md)). Nothing is published to npm or Docker yet, so you run it from a clone.
+**Status:** alpha. Milestones M0–M6 are done. In M7 (hardening) and M8 (closing the known gaps), only the tasks that need a human are left ([roadmap](docs/ROADMAP.md)). Nothing is published to npm or Docker yet, so you run it from a clone.
 
 ## How it works
 ```
@@ -28,14 +28,14 @@ Outbound calls are checked against your policy. Inbound content (tool results, r
 
 These end-to-end numbers come from a deterministic worst-case agent that obeys every instruction it reads, not from a real model. A real-model mode exists (`--agent anthropic|ollama`), but it has no published numbers yet. Details: [docs/BENCHMARK.md](docs/BENCHMARK.md).
 
-**A real run:** the firewall in front of the official filesystem MCP server (`node scripts/smoke.mjs`). It pins 18 tools, flags two descriptions with a warning only, and passes a normal read through:
+**A real run:** the firewall in front of the official filesystem MCP server (`node scripts/smoke.mjs`). It pins all 18 tools, flags none of their descriptions, and passes a normal read through:
 
-![Terminal capture of the smoke test: the firewall pins 18 tools, annotates two descriptions, and a read_text_file call returns the file](docs/img/smoke-run.svg)
+![Terminal capture of the smoke test: the firewall pins 18 tools, flags none, and a read_text_file call returns the file](docs/img/smoke-run.svg)
 
 ## What it does
 - **Audit:** every JSON-RPC message goes to SQLite, with secrets redacted before anything is written.
 - **Policy:** you can allow, deny or require approval per tool. Argument rules cover path globs, URL hosts, regexes and JSON Schema, and there are rate limits per tool and per session.
-- **Injection detection:** tool results, resources, prompts and tool *descriptions* go through a tiered detector: Unicode normalization, then heuristics, then embeddings, then a small classifier. Each one is then annotated, redacted or blocked, by score.
+- **Injection detection:** tool results, resources, prompts, tool *descriptions*, error messages, and the sampling and elicitation requests a server sends the client all go through a tiered detector: Unicode normalization, then heuristics, then embeddings, then a small classifier. Each one is then annotated, redacted or blocked, by score.
 - **Safe defaults:** the ML tiers (2–3) only *annotate* by default (`detector.ml_max_action: annotate`). Content is blocked, and definitions withheld, on the heuristic score (≥ 0.92), on pinning, on shadowing or on policy, never on an ML score alone. A redact that can't cut in place annotates instead (`detector.redact_fallback`). Raise either setting explicitly if you want more.
 - **Exfil link guard:** in every tool result, resource and prompt that gets through, links and images to hosts not on the server's `allowed_link_hosts` lose their query string and fragment (`link_policy: strip_query`, the default). The other options are `strip_data`, which also cuts path segments and subdomains that look like encoded data, `remove`, which cuts off-list links entirely, and `annotate`. This is deterministic and runs whatever the detector says.
 - **Tool pinning:** each tool definition is hashed the first time the firewall sees it. A silent change (a "rug pull") then raises an alert, or the changed tool is withheld.

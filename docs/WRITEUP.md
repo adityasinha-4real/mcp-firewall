@@ -152,7 +152,9 @@ This section matters more than the tables.
 None of these showed up in 346 unit tests; all of them showed up when the whole system ran.
 
 **6. Known gaps in coverage.**
-- Server-initiated `sampling/createMessage` and `elicitation/create` aren't scanned, and neither are error messages, notifications, or base64 text blobs.
+- *Closed in M8:* server-initiated `sampling/createMessage` and `elicitation/create` are scanned (blocked ones are answered for the client: an error or a decline), and so are the `message` and `data` of error responses.
+- Still not scanned: notifications (`notifications/message` logs, progress messages) and base64 `blob` resources, even with a text MIME type.
+- Image exfiltration through the URL path or a subdomain needs `link_policy: strip_data` (M8) or `remove`. The default `strip_query` keeps both, because `strip_data` also cuts real commit hashes, UUIDs and long slugs.
 - `require_approval` has no human-facing approver yet, so it always denies, which is fail-closed but not useful.
 
 ## Residual risk
@@ -214,6 +216,5 @@ These are still the author's own templates, so they say little about unseen text
 ## What's next
 - Write and freeze `test_v2`, then run it once.
 - Run the E2E scenarios with a real model.
-- Scanning server-initiated requests.
 - A human approver.
 - Fine-tuning the encoder, once torch can load on the development machine; Application Control blocks it today.

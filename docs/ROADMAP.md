@@ -102,6 +102,6 @@ Work top to bottom. Each milestone ends with something you can demo.
 - [x] Tool-description false positives on operational notes (found: "succeeds silently", and a
       `$schema` URL next to "append" argument text; not "IMPORTANT: …" notes): dev-only hard negatives and positives, a targeted fix, and cross-validated
       dev deltas only, reported by `kind`.
-- [ ] Docs: README, WRITEUP and ARCHITECTURE "known gaps" updated to what is now covered and
+- [x] Docs: README, WRITEUP and ARCHITECTURE "known gaps" updated to what is now covered and
       what still is not.
 - [ ] [HUMAN] Fine-tune the encoder once torch can load (Application Control blocks it here)

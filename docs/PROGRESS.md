@@ -2,6 +2,18 @@
 
 Newest first. One entry per working session or loop iteration: what changed, what's verified, what's next.
 
+## 2026-12-22: M8 task 5, docs; M8 done except its [HUMAN] task
+- **README:** the status line, and the detection bullet, which now lists error messages and sampling and elicitation requests. The smoke caption matches today's run: 18 tools pinned, none flagged. The `strip_data` notes were added in task 3.
+- **WRITEUP:** known gaps rewritten. Closed in M8: server requests and error responses. Still open: notifications, base64 `blob` resources, and path or subdomain exfiltration under the default `strip_query`. "Scanning server-initiated requests" is removed from "What's next".
+- **ARCHITECTURE:** the server-request, error-response and `strip_data` sections and the audit schema v3 note were added with their tasks. Its known-gaps list now has only notifications and blobs.
+- **M8 summary:**
+  - sampling and elicitation scanned, with blocks answered for the client;
+  - error responses scanned;
+  - `link_policy: strip_data` (opt-in) stops the path-image attack;
+  - dev tool-description FPR 9.9% → 5.6%, and the real filesystem server is no longer flagged.
+- **Left for a human:** fine-tune the encoder once torch can load (Application Control blocks it here). The M7 [HUMAN] list below still applies, in that order.
+- **Checks:** proxy 465, bench 99, dashboard 19 and detector 288 tests pass; the one failure is the throttled ML latency test (BLOCKERS.md). Lint and typecheck are clean.
+
 ## 2026-12-22: M8 task 4, tool-description false positives on operational notes
 - **The diagnosis was more specific than the roadmap guessed.** The smoke run's two flags were not "IMPORTANT:" notes. Both were heuristic false positives on operational wording:
   - `url_then_append` matched across the joined strings of a definition (`$schema` URL, then "The file to append to");
