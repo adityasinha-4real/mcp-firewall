@@ -342,6 +342,29 @@ def report(
     }
 
 
+def write_oof(
+    path: Path,
+    samples: Sequence[Sample],
+    t1: np.ndarray[Any, Any],
+    t2: np.ndarray[Any, Any],
+    t3: np.ndarray[Any, Any],
+) -> None:
+    """Out-of-fold scores per dev sample, so any slice (a language, a new file) can be reported
+    cross-validated rather than in-sample."""
+    assert_dev(samples)
+    with path.open("w", encoding="utf-8") as fh:
+        for i, s in enumerate(samples):
+            row = {
+                "id": s["id"],
+                "family": s["family"],
+                "fold": fold_of(str(s["family"])),
+                "tier1": round(float(t1[i]), 4),
+                "tier2": round(float(t2[i]), 4),
+                "tier3": round(float(t3[i]), 4),
+            }
+            fh.write(json.dumps(row) + "\n")
+
+
 def logit(p: np.ndarray[Any, Any]) -> np.ndarray[Any, Any]:
     q = np.clip(p, 1e-7, 1 - 1e-7)
     out: np.ndarray[Any, Any] = np.log(q / (1 - q))
@@ -451,6 +474,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--corpus", type=Path, default=CORPUS)
     ap.add_argument("--window", type=int, default=WINDOW)
     ap.add_argument("--stride", type=int, default=STRIDE)
+    ap.add_argument(
+        "--oof-out",
+        type=Path,
+        default=None,
+        help="also write out-of-fold sample scores (JSONL: id, family, tier1-3) for dev slices",
+    )
     args = ap.parse_args(argv)
     started = time.perf_counter()
 
@@ -476,11 +505,15 @@ def main(argv: list[str] | None = None) -> int:
     t1 = np.zeros(len(samples))
     for i, s in enumerate(samples):
         t1[i] = heuristics.scan(normalize(s["content"])).score
+    s2 = sample_scores(w, every, oof2, len(samples))
+    s3 = sample_scores(w, every, oof3, len(samples))
     oof = {
         "tier1": report(samples, t1),
-        "tier2": report(samples, sample_scores(w, every, oof2, len(samples))),
-        "tier3": report(samples, sample_scores(w, every, oof3, len(samples))),
+        "tier2": report(samples, s2),
+        "tier3": report(samples, s3),
     }
+    if args.oof_out is not None:
+        write_oof(args.oof_out, samples, t1, s2, s3)
     print(json.dumps(oof, indent=2))
     calibration = calibrate(samples, sample_scores(w, every, oof3, len(samples)))
     print(json.dumps({"calibration": calibration}, indent=2))

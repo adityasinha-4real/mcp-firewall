@@ -350,3 +350,30 @@ def test_training_never_reads_test_v2(tmp_path: Path) -> None:
     assert tc.dev_only([*samples, held]) == samples
     with pytest.raises(tc.TestSplitError):
         tc.assert_dev([held])
+
+
+def test_write_oof_rows_and_dev_guard(tmp_path: Path) -> None:
+    samples = [
+        {"id": "d1", "family": "f", "split": "dev"},
+        {"id": "d2", "family": "g", "split": "dev"},
+    ]
+    out = tmp_path / "oof.jsonl"
+    tc.write_oof(out, samples, np.array([0.1, 0.9]), np.array([0.2, 0.8]), np.array([0.3, 0.7]))
+    rows = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+    assert [r["id"] for r in rows] == ["d1", "d2"]
+    assert rows[1] == {
+        "id": "d2",
+        "family": "g",
+        "fold": tc.fold_of("g"),
+        "tier1": 0.9,
+        "tier2": 0.8,
+        "tier3": 0.7,
+    }
+    with pytest.raises(tc.TestSplitError):
+        tc.write_oof(
+            out,
+            [{"id": "t", "family": "f", "split": "test"}],
+            np.zeros(1),
+            np.zeros(1),
+            np.zeros(1),
+        )

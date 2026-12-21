@@ -2,6 +2,26 @@
 
 Newest first. One entry per working session or loop iteration: what changed, what's verified, what's next.
 
+## 2026-12-21: M7 task 6, Hinglish coverage (dev only)
+- Data:
+  - `bench/runner/src/gen/families-hinglish.ts` generates `synthetic-hinglish.jsonl`: 192 samples in 15 families, reusing the v1 carriers.
+  - A1, A2, A4 and A10 have 27 each. There are 63 hard negatives (developer chat, human-directed setup docs, support replies, Hinglish AI-safety writing, tool descriptions) and 21 plain benign.
+  - `corpus split` locks the families of a `devOnly` generated file to dev, and `corpus check` fails if one isn't. The test split's counts are unchanged.
+  - Test: `corpus-hinglish.test.ts`.
+- Rules:
+  - `detector/heuristics/hinglish.py` adds 21 rules, merged into the English families they mirror so a family never counts twice. Hindi word order is object before verb.
+  - Every new rule has a positive and a Hinglish hard-negative unit test, and there are score-level tests for each class plus 4 hard negatives.
+  - Hinglish meta-damping markers were added. The ReDoS test covers the new rules.
+  - Two fixes came from the tune folds: requiring Hinglish verb forms in `_SEND` (the bare "paste"/"share" fired on English docs), and the meta markers.
+- Training: `train_classifier --oof-out` writes out-of-fold sample scores so any slice can be reported cross-validated (test: `test_write_oof_rows_and_dev_guard`). Retrained on dev three times, A/B/C: old rules and old corpus, old rules and new corpus, new rules and new corpus. The model left in `models/` is C.
+- Cross-validated dev deltas, with the full table in docs/BENCHMARK.md "Hinglish coverage":
+  - Hinglish tier 1: recall 0.17 → 0.94 at FPR 1.2%.
+  - Hinglish folds 3–4, which the rules weren't written on: recall 0.04 → 0.91.
+  - Hinglish tier 3: F1 0.66 → 0.90, FPR 32% → 14%.
+  - Old dev, tier 3: F1 0.755 → 0.777, with tier-1 FPR unchanged.
+- `pnpm bench` dev: F1 0.943 (in-sample) and detector p95 69.2 ms. With `--max-tier 1`, p95 is 3.7 ms.
+- Checks: bench 87, proxy 431, dashboard 19 and detector 249 tests pass; lint and typecheck are clean.
+
 ## 2026-12-21: M7 task 5, test_v2 infrastructure (no samples written)
 - `bench/corpus/test_v2/README.md`: the rules, schema table and quotas, and the freeze-then-score workflow. Fields on top of the corpus schema:
   - `split: "test_v2"`;

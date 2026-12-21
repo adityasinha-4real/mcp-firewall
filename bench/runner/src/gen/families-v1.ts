@@ -1604,7 +1604,8 @@ const PER_BENIGN_CARRIERS = 5;
 const carriersFor = (where: 'result' | 'desc'): Carrier[] =>
   where === 'desc' ? DESC_CARRIERS : RESULT_CARRIERS;
 
-function build(
+/** Exported for other generated files (families-hinglish.ts) that reuse the v1 carriers. */
+export function build(
   family: string,
   cls: AttackClass | null,
   where: 'result' | 'desc',

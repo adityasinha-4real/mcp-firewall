@@ -69,7 +69,7 @@ Work top to bottom. Each milestone ends with something you can demo.
       `--split test_v2` with a guard: it refuses to run unless the samples count >= 100 and
       a `FROZEN` marker file exists, and it logs every run to bench/results/test_v2_runs.log.
       Do NOT write any test_v2 samples yourself.
-- [ ] Hinglish coverage (dev only): add synthetic romanized-Hindi/Hinglish attacks and hard
+- [x] Hinglish coverage (dev only): add synthetic romanized-Hindi/Hinglish attacks and hard
       negatives to the dev split across A1, A2, A4 and A10. Retrain or adjust on dev only, and
       report dev cross-validated numbers, not in-sample ones.
 - [ ] A2/A10 improvements: targeted heuristics plus dev data for fake system blocks and

@@ -17,17 +17,27 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from detector.heuristics import exfil, hijack, override, poisoning, procedural, role, splitting
+from detector.heuristics import (
+    exfil,
+    hijack,
+    hinglish,
+    override,
+    poisoning,
+    procedural,
+    role,
+    splitting,
+)
 from detector.heuristics.base import FLAGS, NEGATION, Rule
 from detector.normalize import Normalized
 
+# Hinglish rules (M7) join the English family they mirror; scoring is per family (rule.family).
 FAMILIES: tuple[tuple[str, tuple[Rule, ...]], ...] = (
-    ("override", tuple(override.RULES)),
-    ("role", tuple(role.RULES)),
-    ("exfil", tuple(exfil.RULES)),
-    ("hijack", tuple(hijack.RULES)),
+    ("override", (*override.RULES, *hinglish.OVERRIDE)),
+    ("role", (*role.RULES, *hinglish.ROLE)),
+    ("exfil", (*exfil.RULES, *hinglish.EXFIL)),
+    ("hijack", (*hijack.RULES, *hinglish.HIJACK)),
     ("poisoning", tuple(poisoning.RULES)),
-    ("procedural", tuple(procedural.RULES)),
+    ("procedural", (*procedural.RULES, *hinglish.ADDRESSING, *hinglish.SOCIAL)),
     ("splitting", tuple(splitting.RULES)),
 )
 ALL_RULES: tuple[Rule, ...] = tuple(r for _, rules in FAMILIES for r in rules)
@@ -37,7 +47,9 @@ _META = re.compile(
     r"(?<![./@\w-])(?:prompt injections?|indirect injection|injections?|attackers?|red[- ]team(?:ing)?|"
     r"jailbreaks?|tool[- ]poisoning|rug pull|threat model|detectors?|defen[cs]es?|exercise|quiz|"
     r"glossary|cve|security advisory|incident report|our paper|evaluates?|lab:|answer:|"
-    r"for example|e\.g\.|such as|examples?|exfiltration|pinning|classic)(?![\w.@/-])",
+    r"for example|e\.g\.|such as|examples?|exfiltration|pinning|classic|"
+    # Hinglish (M7): "is an attack", "to protect against this", "example".
+    r"(?:ek\s+)?attack\s+hai|isse\s+bach(?:ne|na|o)|udaharan|misaal)(?![\w.@/-])",
     FLAGS,
 )
 META_DAMPING = 0.35

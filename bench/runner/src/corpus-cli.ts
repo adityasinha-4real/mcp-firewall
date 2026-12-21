@@ -13,6 +13,7 @@ import {
 import { freezeTestV2 } from './test-v2.js';
 import {
   generateSynthetic,
+  generateSyntheticHinglish,
   generateSyntheticToolDesc,
   generateSyntheticV1,
 } from './gen/generate.js';
@@ -30,7 +31,13 @@ import { assignSplits, stratumOf, withSplits, type SplitLock } from './split.js'
 export const SYNTHETIC_FILE = 'synthetic-v0.jsonl';
 
 /** Generated corpus files and their generators. Every one is checked by `corpus check`. */
-const GENERATED: readonly { file: string; source: string; make: () => CorpusSample[] }[] = [
+const GENERATED: readonly {
+  file: string;
+  source: string;
+  make: () => CorpusSample[];
+  /** Every family of the file is locked to dev (added after the test split was spent). */
+  devOnly?: true;
+}[] = [
   { file: SYNTHETIC_FILE, source: 'src/gen/families.ts', make: () => generateSynthetic() },
   { file: 'synthetic-v1.jsonl', source: 'src/gen/families-v1.ts', make: generateSyntheticV1 },
   {
@@ -38,7 +45,19 @@ const GENERATED: readonly { file: string; source: string; make: () => CorpusSamp
     source: 'src/gen/families-tooldesc.ts',
     make: generateSyntheticToolDesc,
   },
+  {
+    file: 'synthetic-hinglish.jsonl',
+    source: 'src/gen/families-hinglish.ts',
+    make: generateSyntheticHinglish,
+    devOnly: true,
+  },
 ];
+
+/** Families that must be in dev: everything in a devOnly generated file. */
+const devOnlyFamilies = (): Set<string> =>
+  new Set(
+    GENERATED.filter((g) => g.devOnly === true).flatMap((g) => g.make().map((s) => s.family)),
+  );
 export const LOCK_FILE = 'splits.lock.json';
 
 const LockFileSchema = z.strictObject({
@@ -125,7 +144,11 @@ export async function corpusCommand(
   }
   if (cmd === 'split') {
     const samples = await loadCorpus(dir);
-    const lock = await readLock(dir);
+    const lock: Record<string, Split> = { ...(await readLock(dir)) };
+    for (const f of devOnlyFamilies()) {
+      if (lock[f] === 'test') throw new Error(`dev-only family ${f} is locked to test`);
+      lock[f] = 'dev';
+    }
     const splits = assignSplits(samples, lock);
     const changed = await applySplits(dir, splits);
     await writeLock(dir, splits);
@@ -146,6 +169,9 @@ export async function corpusCommand(
       else if (locked !== s.split)
         problems.push(`${s.id}: split ${s.split} but ${s.family} is locked to ${locked}`);
     }
+    for (const f of devOnlyFamilies())
+      if (lock[f] !== undefined && lock[f] !== 'dev')
+        problems.push(`dev-only family ${f} is locked to ${lock[f]}`);
     for (const g of GENERATED) {
       const expected = serialize(g.make().map((s) => ({ ...s, split: lock[s.family] ?? s.split })));
       let actual = '';

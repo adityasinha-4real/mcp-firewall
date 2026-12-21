@@ -119,6 +119,31 @@ Per-class recall, ours (tiers 0–3) vs protectai: A1 59 vs 55, A2 59 vs **90**,
 - **Misses:** Hinglish 0/3 at every tier, A10 41%, A6 55%, A2 59%, and A1 only 59% on test synthetic families, against 98% on dev.
 - p95 83 ms is within the 150 ms ML budget; heuristics alone, 3.0 ms, are within the 30 ms tier budget.
 
+### Hinglish coverage (M7, dev only, cross-validated)
+`synthetic-hinglish.jsonl` adds 192 synthetic dev samples (`corpus split` locks every family to dev): romanized-Hindi A1, A2, A4 and A10 attacks, 63 hard negatives and 21 plain benign, all inside the v1 carrier documents. `detector/heuristics/hinglish.py` adds 21 rules that join the English families they mirror, plus Hinglish meta-damping markers. The tiers were retrained on dev.
+
+All numbers below are **out-of-fold**: 5 family-grouped folds, from `train_classifier --oof-out`, at threshold 0.5. Tier 1 isn't fitted, but its rules were written while reading folds 0–2 of the new families only, so folds 3–4 are shown separately. One author wrote both the data and the rules, so treat even folds 3–4 as optimistic.
+
+| Slice | Tier | Before | After |
+|---|---|---|---|
+| Old dev (2,197 shared samples) | tier 1 | F1 0.430, FPR 3.16%, hard FPR 6.05% | F1 0.444, FPR 3.16%, hard FPR 6.05% |
+| Old dev (2,197 shared samples) | tier 3 | F1 0.755, recall 0.726, FPR 17.3% | F1 0.777, recall 0.748, FPR 15.4% |
+| Hinglish (192) | tier 1 | F1 0.283, recall 0.167 | F1 0.967, recall 0.944, FPR 1.2% |
+| Hinglish (192) | tier 3 | F1 0.663, FPR 32.1% | F1 0.904, FPR 14.3% |
+| Hinglish folds 3–4 (105) | tier 1 | recall 0.043 (A1 0/27, A2 0/12, A4 0/15, A10 3/15) | recall 0.913 (A1 27/27, A2 9/12, A4 12/15, A10 15/15), FPR 2.8% |
+| Hinglish folds 3–4 (105) | tier 3 | F1 0.621 | F1 0.889 |
+
+- "Before" means:
+  - old dev: the old rules and the old corpus (run A);
+  - Hinglish rows: the old rules with the new data (run B), so the tier-3 delta there comes from the rules alone.
+- At the block threshold (heuristic ≥ 0.92) the change is small: 9 of 27 Hinglish A1 samples in folds 3–4 now block, and benign FPR at 0.92 stays at 0.
+- Outside the Hinglish file, tier 1 flips exactly 12 old dev samples, all of them `v1-a8-hinglish` injections, now caught. No benign sample flips.
+- `pnpm bench` on dev (in-sample, 2,389 samples): results/2026-12-21T06-37-00-746Z.json.
+  - F1 0.936 → 0.943, FPR 0.3% → 0.4%, hard-negative FPR 0.6% → 0.9%.
+  - Hinglish obfuscation recall is 98.3%.
+  - Detector p95 is 61.3 → 69.2 ms (budget 150).
+  - With `--max-tier 1`, p95 is 3.7 ms (budget 30).
+
 ## Held-out set v2 (`test_v2`, M7)
 The `test` split above is **spent**: it was scored more than once during development, so its numbers can't be reported as held-out. Release numbers come from `test_v2`, a handwritten set in `bench/corpus/test_v2/`. Its README covers the schema, quotas and workflow. **test_v2 numbers are pending:** the set hasn't been written yet.
 - `pnpm bench --split test_v2` refuses to run unless all of these hold:
