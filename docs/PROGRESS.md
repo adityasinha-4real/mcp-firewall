@@ -2,6 +2,14 @@
 
 Newest first. One entry per working session or loop iteration: what changed, what's verified, what's next.
 
+## 2026-12-21: CI fix, clean install on Node 22
+- After the M7 push, the new clean-install job (its first CI run) failed at `pnpm run bootstrap` on both Ubuntu and Windows. The other jobs, which run on Node 24, passed.
+- Cause: `@modelcontextprotocol/server-filesystem@2.5.0`, a proxy devDependency used only by integration tests and the smoke test, declares `node >=24`. With `engine-strict=true` in `.npmrc`, `pnpm install` from a clone refused on Node 22, the version the README supports (22.12+). Every user cloning on Node 22 would have hit it. The job did what it was added for.
+- Fix: a `.pnpmfile.cjs` `readPackage` hook widens the declared range of that one package to `>=22.12.0`. `engine-strict` stays on for everything else.
+  - The clean-install smoke test runs that server on Node 22, so CI shows it works there.
+  - Test: `packages/proxy/test/pnpmfile.test.ts`, which checks the one package is widened and others are untouched.
+  - The hook is linted: ESLint now covers `*.cjs`.
+
 ## 2026-12-21: M7 done except the [HUMAN] tasks, which are listed here in order
 Every non-[HUMAN] task in M7 is ticked. Do these in this order, because each one depends on the one before. Run them from the repo root, in Git Bash on Windows.
 
