@@ -9,6 +9,12 @@ Newest first. One entry per working session or loop iteration: what changed, wha
   - The clean-install smoke test runs that server on Node 22, so CI shows it works there.
   - Test: `packages/proxy/test/pnpmfile.test.ts`, which checks the one package is widened and others are untouched.
   - The hook is linted: ESLint now covers `*.cjs`.
+- Windows still failed after that fix. To read the reason without log access, CI now also writes the tail of a failed bootstrap into a public annotation.
+  - Cause: `better-sqlite3` 13 ships N-API prebuilds inside the npm package (`prebuilds/win32-x64.node` and others), loads them directly, and declares `gypfile: false`.
+  - pnpm 9 ignores that flag and runs an implicit `node-gyp rebuild` anyway. That needs Visual Studio C++ tools, and pnpm's bundled node-gyp doesn't recognise the runner's VS 18.
+  - Users on Windows without a C++ toolchain would have failed the same way, and this machine did too.
+- Fix: `pnpm.neverBuiltDependencies: ["better-sqlite3"]` in the root package.json. Nothing is compiled; the bundled prebuild is used.
+- Verified in a fresh clone on this machine, which has no Visual Studio: `pnpm run bootstrap`, the `pnpm deploy --prod` copy and `scripts/smoke.mjs --no-dev` all pass, and better-sqlite3 opens a database.
 
 ## 2026-12-21: M7 done except the [HUMAN] tasks, which are listed here in order
 Every non-[HUMAN] task in M7 is ticked. Do these in this order, because each one depends on the one before. Run them from the repo root, in Git Bash on Windows.
