@@ -66,7 +66,15 @@ jobs:
         with:
           node-version: 22
       - uses: astral-sh/setup-uv@v7
-      - run: pnpm run bootstrap
+      - name: Run pnpm run bootstrap
+        # On failure, the last lines also go into an annotation: readable without log access.
+        run: |
+          set -o pipefail
+          if ! pnpm run bootstrap 2>&1 | tee bootstrap.log; then
+            tail -n 40 bootstrap.log | sed 's/%/%25/g' | awk 'BEGIN{ORS="%0A"} {print}' > tail.txt
+            echo "::error title=bootstrap failed::$(cat tail.txt)"
+            exit 1
+          fi
       - name: production-only copy of the proxy
         run: pnpm --filter @mcp-firewall/proxy deploy --prod --ignore-scripts .smoke/proxy
       - name: smoke test (tools/list + tools/call through the firewall)
