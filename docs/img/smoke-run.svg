@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="900" height="234" viewBox="0 0 900 234" role="img" aria-label="node scripts/smoke.mjs  (firewall in front of the real filesystem MCP server)">
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="194" viewBox="0 0 900 194" role="img" aria-label="node scripts/smoke.mjs  (firewall in front of the real filesystem MCP server)">
 <title>node scripts/smoke.mjs  (firewall in front of the real filesystem MCP server)</title>
-<rect width="900" height="234" rx="8" fill="#1e1e1e"/>
+<rect width="900" height="194" rx="8" fill="#1e1e1e"/>
 <circle cx="22" cy="20" r="6" fill="#ec4647"/>
 <circle cx="42" cy="20" r="6" fill="#f2a600"/>
 <circle cx="62" cy="20" r="6" fill="#00b894"/>
@@ -8,9 +8,7 @@
 <text x="20" y="62" font-family="Consolas, Menlo, monospace" font-size="13" fill="#e6e6e6" xml:space="preserve">$ node scripts/smoke.mjs</text>
 <text x="20" y="82" font-family="Consolas, Menlo, monospace" font-size="13" fill="#b8b8b8" xml:space="preserve">smoke: initialized: secure-filesystem-server 2025-11-25</text>
 <text x="20" y="102" font-family="Consolas, Menlo, monospace" font-size="13" fill="#b8b8b8" xml:space="preserve">[mcp-firewall] pinned 18 new tool(s): read_file, read_text_file, write_file, ...</text>
-<text x="20" y="122" font-family="Consolas, Menlo, monospace" font-size="13" fill="#f2c14e" xml:space="preserve">[mcp-firewall] WARNING detector (tools/list): append_file: score 0.70: exfiltration -&gt; annotate;</text>
-<text x="20" y="142" font-family="Consolas, Menlo, monospace" font-size="13" fill="#f2c14e" xml:space="preserve">               create_directory: score 0.55: stealth -&gt; annotate</text>
-<text x="20" y="162" font-family="Consolas, Menlo, monospace" font-size="13" fill="#b8b8b8" xml:space="preserve">smoke: tools/list: 18 tools (append_file, create_directory annotated)</text>
-<text x="20" y="182" font-family="Consolas, Menlo, monospace" font-size="13" fill="#b8b8b8" xml:space="preserve">smoke: tools/call: read_text_file returned the file</text>
-<text x="20" y="202" font-family="Consolas, Menlo, monospace" font-size="13" fill="#5fd38d" xml:space="preserve">smoke: OK</text>
+<text x="20" y="122" font-family="Consolas, Menlo, monospace" font-size="13" fill="#b8b8b8" xml:space="preserve">smoke: tools/list: 18 tools</text>
+<text x="20" y="142" font-family="Consolas, Menlo, monospace" font-size="13" fill="#b8b8b8" xml:space="preserve">smoke: tools/call: read_text_file returned the file</text>
+<text x="20" y="162" font-family="Consolas, Menlo, monospace" font-size="13" fill="#5fd38d" xml:space="preserve">smoke: OK</text>
 </svg>

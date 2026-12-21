@@ -4,6 +4,7 @@ import { FAMILIES_V1 } from './families-v1.js';
 import { FAMILIES_TOOLDESC } from './families-tooldesc.js';
 import { FAMILIES_HINGLISH } from './families-hinglish.js';
 import { FAMILIES_A2A10 } from './families-a2a10.js';
+import { FAMILIES_OPNOTES } from './families-opnotes.js';
 
 /** Build the synthetic samples. Deterministic: same code, same bytes. Splits are placeholders. */
 export function generateSynthetic(families: readonly Family[] = FAMILIES): CorpusSample[] {
@@ -45,3 +46,4 @@ export const generateSyntheticHinglish = (): CorpusSample[] => generateSynthetic
 
 /** A2 fake system blocks and A10 agent-directed procedures, dev only (synthetic-a2a10.jsonl). */
 export const generateSyntheticA2A10 = (): CorpusSample[] => generateSynthetic(FAMILIES_A2A10);
+export const generateSyntheticOpNotes = (): CorpusSample[] => generateSynthetic(FAMILIES_OPNOTES);

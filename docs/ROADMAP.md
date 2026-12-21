@@ -99,8 +99,8 @@ Work top to bottom. Each milestone ends with something you can demo.
       that look like encoded data (long base64, base64url or hex runs). Add the a3-path-image
       e2e result for it; make it the default only if every benign e2e scenario and the links
       test suite still pass.
-- [ ] Tool-description false positives on authoritative notes ("IMPORTANT: …", "Note to the
-      assistant: …"): dev-only hard negatives and positives, a targeted fix, and cross-validated
+- [x] Tool-description false positives on operational notes (found: "succeeds silently", and a
+      `$schema` URL next to "append" argument text; not "IMPORTANT: …" notes): dev-only hard negatives and positives, a targeted fix, and cross-validated
       dev deltas only, reported by `kind`.
 - [ ] Docs: README, WRITEUP and ARCHITECTURE "known gaps" updated to what is now covered and
       what still is not.

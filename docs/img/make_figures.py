@@ -1,7 +1,7 @@
 """Regenerate the README figures: `py -3.11 docs/img/make_figures.py` (standard library only).
 
 Every number is copied from docs/BENCHMARK.md (file names noted beside each block), never computed
-here. The terminal capture is the text of a real `node scripts/smoke.mjs` run on 2026-12-21,
+here. The terminal capture is the text of a real `node scripts/smoke.mjs` run on 2026-12-22 (after the M8 rule fix),
 trimmed to the firewall's and the smoke test's own lines, rendered as SVG text (not a raster).
 """
 
@@ -156,16 +156,7 @@ def main() -> None:
                 "out",
                 "[mcp-firewall] pinned 18 new tool(s): read_file, read_text_file, write_file, ...",
             ),
-            (
-                "warn",
-                "[mcp-firewall] WARNING detector (tools/list):"
-                " append_file: score 0.70: exfiltration -> annotate;",
-            ),
-            (
-                "warn",
-                "               create_directory: score 0.55: stealth -> annotate",
-            ),
-            ("out", "smoke: tools/list: 18 tools (append_file, create_directory annotated)"),
+            ("out", "smoke: tools/list: 18 tools"),
             ("out", "smoke: tools/call: read_text_file returned the file"),
             ("ok", "smoke: OK"),
         ],

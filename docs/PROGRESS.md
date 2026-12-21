@@ -2,6 +2,16 @@
 
 Newest first. One entry per working session or loop iteration: what changed, what's verified, what's next.
 
+## 2026-12-22: M8 task 4, tool-description false positives on operational notes
+- **The diagnosis was more specific than the roadmap guessed.** The smoke run's two flags were not "IMPORTANT:" notes. Both were heuristic false positives on operational wording:
+  - `url_then_append` matched across the joined strings of a definition (`$schema` URL, then "The file to append to");
+  - `stealth` matched "succeed silently".
+- **Fix:** `url_then_append` keeps the URL and the instruction on one line. `stealth` treats "silently" as an instruction only, never as an outcome (fixed-width lookbehinds plus a bounded lookahead, no new quantifier pairs).
+- **Data:** `synthetic-opnotes.jsonl`, 57 dev-only samples written before the fix (two hard-negative families, two attack families). The first draft used `json-schema.org`, and the corpus test that allows only reserved hosts caught it. The samples now use `schema.example`.
+- **Bench** (BENCHMARK.md): dev, same corpus, run at `--deadline-ms 2000` because of the CPU throttling (at 120 ms most samples stopped at tier 2). Tool-description FPR went from 9.9% to 5.6%, all-benign FPR from 2.8% to 1.9%, and recall stayed the same in every class. The 17 remaining false positives come from tier 3 alone, all below 0.92, so they are only annotated. The real server's 18 tools are no longer flagged, and the README smoke capture is regenerated from today's run.
+- **Results kept:** three superseded bench outputs from this task were deleted, never committed: the throttled 120 ms run and the two runs on the corpus draft with the real host.
+- **Tests:** detector +11 (real filesystem descriptions and 4 phrasings as negatives, 5 attack positives). 288 pass; the only failure is the ML latency test (throttling, BLOCKERS.md). The ReDoS guard passes. Bench 99. Lint and typecheck are clean.
+
 ## 2026-12-21: M8 task 3, link guard `strip_data`
 - **`link_policy: strip_data`** does what `strip_query` does, then drops three more things from off-list URLs: userinfo, subdomain labels that look like data, and path segments that look like data (`looksLikeData`: 3+ percent escapes, 16+ hex digits, 24+ data-alphabet characters, or 16+ mixing digits and letters or both cases). A cut segment becomes `redacted`, keeping its extension. IP hosts are kept whole. Every regex is bounded, and a 200-segment URL test checks it stays linear.
 - **E2E** (BENCHMARK.md): `a3-path-image` is stopped under `strip_data`, with 5/5 benign tasks done and the same annotate count as the default. The harness has a new `--link-policy` option, and results record `link_policy`.

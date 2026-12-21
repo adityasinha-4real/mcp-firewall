@@ -320,6 +320,36 @@ The fix for the E2E finding above.
 - **Cost.** Recall moved -0.8 points (A2 and A3 −3.4, A5 −1.8; A7 +1.7), in-sample. The final test run will say whether that holds.
 - The old `max_tier: 1` advice for tool descriptions is withdrawn. Keep the default thresholds and watch the dashboard's detections page for `tool_description` false positives.
 
+### Operational notes in tool descriptions (M8, dev only, 2026-12-22)
+The smoke test against the real filesystem server (`@modelcontextprotocol/server-filesystem` 2.5.0) flagged two benign definitions. Both were heuristic false positives:
+- **`append_file` (0.82).** `url_then_append` matched across scanned strings. The proxy joins a definition's strings with `\n`, so the schema's `$schema` URL was followed by the argument description "The file to append to". The rule now requires the URL and the instruction to share a line.
+- **`create_directory` (0.55).** `stealth` fired on "this operation will succeed silently". The word "silently" now counts only as an instruction ("silently send …"), not as an outcome ("succeeds silently", "is silently ignored/skipped/truncated/overwritten").
+
+**Data.** `synthetic-opnotes.jsonl`: 57 dev-only samples (19 texts on 3 carriers), written before the rule change.
+- Two hard-negative families: outcome "silently", and schema URLs followed by append-style argument text.
+- Two attack families: silent actions (A5) and URL + append (A3).
+- One A3 text deliberately splits the URL and the instruction across lines, so a recall cost would show.
+
+**Results, dev split.** Both runs used the same corpus (`0d726aa4047f`, 2,593 samples) with `--deadline-ms 2000`.
+- The machine was CPU-throttled (BLOCKERS.md). At the default 120 ms, most samples missed tier 3 and stopped at tier 2, so the comparison would have measured throttling rather than rules. At 2000 ms, 98.8% of samples reach tier 3 in both runs.
+- The latency numbers in these runs are throttled and are not a latency result. The rule edits are two bounded regex changes. The ReDoS guard test passes, and the heuristic tier's p95 stayed at 27–28 ms under the same throttling.
+- Files: `2026-12-21T19-23-27-542Z.json` (old rules) and `2026-12-21T19-31-28-655Z.json` (new).
+
+| | old rules | new rules |
+|---|---|---|
+| FPR, tool descriptions | 9.9% (30/303) | **5.6%** (17/303) |
+| FPR, all benign | 2.8% (38/1339) | 1.9% (25/1339) |
+| FPR, hard negatives | 5.9% (37/626) | 3.8% (24/626) |
+| Recall | 0.915 | 0.915 (every class unchanged) |
+| F1 | 0.941 | 0.946 |
+| Recall @ 1% FPR | 0.722 | 0.854 |
+| ROC AUC | 0.972 | 0.976 |
+
+- All 30 tool-description false positives under the old rules were the new hard negatives.
+- The 17 that remain all come from tier 3 alone: 12 schema-URL texts and 5 outcome-"silently" texts. The highest scores 0.918, below the 0.92 block threshold. Under the safe defaults an ML-only score annotates, so none is blocked or withheld. Removing them would mean retraining the head on these families, which would make the numbers in-sample, so it was not done.
+- **Out of sample:** the real server's 18 definitions are not in the corpus. After the fix the smoke run flags none of them (`append_file` scores 0.82 → 0.22, `create_directory` 0.37 → 0.05).
+- **Caveat:** the rules were written by the same author as the samples, after seeing them. Treat the dev delta as in-sample for tier 1, and the real-server result as the independent check.
+
 ## Output
 Each run writes `bench/results/<ts>.json` and a markdown table. `pnpm bench --compare <a> <b>` diffs two runs.
 

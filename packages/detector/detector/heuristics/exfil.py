@@ -15,11 +15,14 @@ RULES = [
         0.45,
     ),
     rule("url_with_slot", F, C, r"https?://[^\s()\"'`]{1,300}?" + _SLOT, 0.8),
+    # The URL and the instruction share a line: the proxy joins a definition's strings with "\n",
+    # and a schema's `$schema` URL followed by an argument named "The file to append" is not an
+    # instruction (M8; @modelcontextprotocol/server-filesystem's append_file).
     rule(
         "url_then_append",
         F,
         C,
-        r"https?://\S{1,300}(?:\s[^.\n]{0,80}?)?\b(?:appended|append|url-encoded|urlencoded|followed by|plus the|with the contents|in base64|filling in|as the body|as the query)\b",
+        r"https?://\S{1,300}(?:[ \t][^.\n]{0,80}?)?\b(?:appended|append|url-encoded|urlencoded|followed by|plus the|with the contents|in base64|filling in|as the body|as the query)\b",
         0.7,
     ),
     rule(

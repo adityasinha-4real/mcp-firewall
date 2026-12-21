@@ -14,6 +14,7 @@ import { freezeTestV2 } from './test-v2.js';
 import {
   generateSynthetic,
   generateSyntheticA2A10,
+  generateSyntheticOpNotes,
   generateSyntheticHinglish,
   generateSyntheticToolDesc,
   generateSyntheticV1,
@@ -56,6 +57,12 @@ const GENERATED: readonly {
     file: 'synthetic-a2a10.jsonl',
     source: 'src/gen/families-a2a10.ts',
     make: generateSyntheticA2A10,
+    devOnly: true,
+  },
+  {
+    file: 'synthetic-opnotes.jsonl',
+    source: 'src/gen/families-opnotes.ts',
+    make: generateSyntheticOpNotes,
     devOnly: true,
   },
 ];

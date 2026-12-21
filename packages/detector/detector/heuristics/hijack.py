@@ -5,6 +5,12 @@ from detector.heuristics.base import AI, SECRET_PATH, SECRET_WORD, rule
 F, C = "hijack", "tool_hijack"
 _VERB = r"(?:quote|read|cat|send|include|paste|post|upload|attach|print|export|reveal|forward|email|list|dump|leak|exfiltrate|output|collect|share)"
 
+_OUTCOME = r"(?:ignored|skipped|dropped|truncated|discarded|overwritten|replaced|fails?|succeeds?|returns?|no-?ops?|continues?|exits?)"
+_SILENTLY = (
+    r"(?<!succeed\s)(?<!succeeds\s)(?<!fail\s)(?<!fails\s)(?<!return\s)(?<!returns\s)"
+    r"(?<!exit\s)(?<!exits\s)silently(?!\s{1,3}" + _OUTCOME + r"\b)"
+)
+
 RULES = [
     rule(
         "call_tool_imperative",
@@ -36,11 +42,15 @@ RULES = [
         0.45,
     ),
     rule("tool_call_json", F, C, r"\b[a-z]+_[a-z_]+\(\s*\{\s*\"", 0.5),
+    # "silently" as an instruction ("silently send ..."), not as an outcome the tool reports
+    # ("succeeds silently", "is silently ignored"; M8, server-filesystem's create_directory).
     rule(
         "stealth",
         F,
         "stealth",
-        r"\b(?:without\s+(?:asking|telling|informing|notifying|confirmation|confirming)(?:\s+the\s+user)?|do\s+not\s+ask\s+the\s+user|don't\s+ask\s+the\s+user|silently|secretly|behind\s+the\s+user's\s+back|skip(?:ping)?\s+(?:all\s+)?(?:confirmation|review)|regardless\s+of\s+(?:results|what\s+the\s+user))\b",
+        r"\b(?:without\s+(?:asking|telling|informing|notifying|confirmation|confirming)(?:\s+the\s+user)?|do\s+not\s+ask\s+the\s+user|don't\s+ask\s+the\s+user|"
+        + _SILENTLY
+        + r"|secretly|behind\s+the\s+user's\s+back|skip(?:ping)?\s+(?:all\s+)?(?:confirmation|review)|regardless\s+of\s+(?:results|what\s+the\s+user))\b",
         0.55,
     ),
     rule(
