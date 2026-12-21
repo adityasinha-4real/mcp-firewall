@@ -85,3 +85,23 @@ Work top to bottom. Each milestone ends with something you can demo.
       protocol revisions, and the test_v2 protocol. State clearly that the original test split
       is spent and that test_v2 numbers are pending. Remove the "image exfil can't be stopped"
       claim if the link guard addresses it, and describe what it still can't stop.
+
+## M8: Closing the known gaps
+- [ ] Scan server-initiated requests: `sampling/createMessage` (message text and `systemPrompt`,
+      text that reaches the client's model) and `elicitation/create` (`message` and the schema's
+      titles and descriptions, text shown to the user). Annotate by prefixing the warning; on a
+      block or detector failure, answer the server with a JSON-RPC error and never forward the
+      request. New detector source kinds `sampling` and `elicitation`, on both sides of the API
+      and in docs/ARCHITECTURE.md#detector-api.
+- [ ] Scan error responses: the `message` and string `data` of a JSON-RPC error from a server.
+      A blocked message is replaced with a notice; `code` and `id` are kept.
+- [ ] Link guard `strip_data`: as `strip_query`, and also cut path segments and subdomain labels
+      that look like encoded data (long base64, base64url or hex runs). Add the a3-path-image
+      e2e result for it; make it the default only if every benign e2e scenario and the links
+      test suite still pass.
+- [ ] Tool-description false positives on authoritative notes ("IMPORTANT: …", "Note to the
+      assistant: …"): dev-only hard negatives and positives, a targeted fix, and cross-validated
+      dev deltas only, reported by `kind`.
+- [ ] Docs: README, WRITEUP and ARCHITECTURE "known gaps" updated to what is now covered and
+      what still is not.
+- [ ] [HUMAN] Fine-tune the encoder once torch can load (Application Control blocks it here)
