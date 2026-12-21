@@ -13,7 +13,10 @@ Questions that need a human. A heading `## OPEN` here means work is blocked on i
   - Windows reports `% Processor Performance` at 67% while the machine is almost idle (6% utility): the CPU is held at about two thirds of its base clock, with no turbo. That is a power or thermal limit on the laptop (check the power mode, the charger, the vents), not something to change from the project.
 - The detector code and model have not changed since `5ffc0d9`, and this exact test passed at that commit and again after the last retrain.
 - CI doesn't run it (no models there), and CI is green.
-- The test and its 150 ms budget are unchanged, on purpose. Rerun `cd packages/detector && uv run python -m pytest -q tests/test_ml.py` once the machine is back to normal speed (check with the loop above). If it still fails then, treat it as a real regression.
+- The same throttling also tipped `tests/test_cascade.py::test_no_rule_or_view_is_quadratic_on_repetitive_input` over its 1.5 s per-input limit, in one full-suite run (it passes alone).
+  - It is not a ReDoS. Timing every pathological seed at 40 KB and 80 KB gives time ratios of 2.1–2.3, which is linear (quadratic would be 4).
+  - The slowest seed takes 1.43 s at 40 KB on the throttled CPU, about 3× its normal time.
+- The test and its 150 ms budget are unchanged, on purpose, and so is the ReDoS test's limit. Rerun `cd packages/detector && uv run python -m pytest -q tests/test_ml.py` once the machine is back to normal speed (check with the loop above). If it still fails then, treat it as a real regression.
 
 ### OPEN: a real-model e2e run needs a human (paid API or local weights)
 The `--agent anthropic|ollama` adapter is built and tested in CI with a scripted fetch and a scripted model, but no real model has run it. A run on the Anthropic API costs money, and an Ollama model with dependable tool calling is a download well over 500 MB. Neither is allowed in autonomous work. This is the [HUMAN] task "Run e2e with `--agent anthropic` (or ollama) on a subset" in docs/ROADMAP.md, and the exact commands are in the final M7 entry in docs/PROGRESS.md. Nothing else waits on it.
