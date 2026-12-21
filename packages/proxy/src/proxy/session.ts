@@ -85,6 +85,8 @@ export interface SessionOptions {
 }
 
 const INSPECTED = new Set(['tools/call', 'resources/read', 'prompts/get', 'tools/list']);
+/** Errors whose message reaches the model (M8). */
+const ERRORS_INSPECTED = new Set(['tools/call', 'resources/read', 'prompts/get']);
 const SEVERITY = { forwarded: 0, annotated: 1, redacted: 2, blocked: 3 } as const;
 
 const idKey = (id: RequestId): string => `${typeof id}:${String(id)}`;
@@ -515,19 +517,33 @@ export class ProxySession {
     const inspector = this.opts.inspector;
     const targets = messages.flatMap((m, i) => {
       const method = related[i]?.method;
-      return m.kind === 'result' && method !== undefined && INSPECTED.has(method)
-        ? [{ i, method, tool: related[i]?.tool }]
-        : [];
+      if (m.kind === 'result' && method !== undefined && INSPECTED.has(method))
+        return [{ i, method, tool: related[i]?.tool, error: false }];
+      if (m.kind === 'error' && method !== undefined && ERRORS_INSPECTED.has(method))
+        return [{ i, method, tool: related[i]?.tool, error: true }];
+      return [];
     });
     if (inspector === undefined || targets.length === 0)
       return { out: line, action: 'forwarded', detections: [] };
 
     const parsed = JSON.parse(line) as unknown;
-    const elements = (batch ? parsed : [parsed]) as { result: Record<string, unknown> }[];
+    const elements = (batch ? parsed : [parsed]) as {
+      result: Record<string, unknown>;
+      error?: unknown;
+    }[];
     const outcomes = await Promise.all(
-      targets.map(async ({ i, method, tool }): Promise<Outcome | undefined> => {
+      targets.map(async ({ i, method, tool, error }): Promise<Outcome | undefined> => {
         const el = elements[i];
         if (el === undefined) return undefined;
+        if (error) {
+          const o = await inspector.inspectError(
+            method as 'tools/call' | 'resources/read' | 'prompts/get',
+            el.error,
+            tool,
+          );
+          if (o.result !== undefined) el.error = o.result;
+          return o;
+        }
         if (method === 'tools/list') {
           const tools = el.result.tools;
           if (!Array.isArray(tools)) return undefined;

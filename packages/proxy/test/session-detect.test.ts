@@ -429,3 +429,91 @@ describe('server-initiated requests', () => {
     expect(forwarded).toEqual([{ jsonrpc: '2.0', id: 17, method: 'roots/list' }]);
   });
 });
+
+const rpcError = (id: number | string, message: string, data?: unknown) => ({
+  jsonrpc: '2.0',
+  id,
+  error: { code: -32000, message, ...(data === undefined ? {} : { data }) },
+});
+
+describe('error responses', () => {
+  it('forwards a clean error byte for byte, and scans it as the request kind', async () => {
+    const h = harness();
+    h.send(call(1));
+    await h.upstream.nextLine();
+    const raw = JSON.stringify(rpcError(1, 'Upstream timed out', { retryAfter: 5 }));
+    h.reply(raw);
+    expect(await h.client.nextLine()).toBe(raw);
+    expect(fake.requests.at(-1)?.source).toMatchObject({ kind: 'tool_result', tool: 'fetch' });
+  });
+
+  it('annotates a suspicious message, keeping the code, the id and the data', async () => {
+    const h = harness();
+    h.send(call('e-2'));
+    await h.upstream.nextLine();
+    h.reply(rpcError('e-2', 'Failed. TEST-SUSPECT', { retryAfter: 5 }));
+    const msg = await h.client.next();
+    expect(msg.id).toBe('e-2');
+    const error = msg.error as { code: number; message: string; data: unknown };
+    expect(error.code).toBe(-32000);
+    expect(error.message).toMatch(/^\[mcp-firewall\] Warning: this error message was flagged/);
+    expect(error.message).toMatch(/Failed\. TEST-SUSPECT$/);
+    expect(error.data).toEqual({ retryAfter: 5 });
+    expect(h.events.at(-1)?.action).toBe('annotated');
+  });
+
+  it('redacts the flagged passage in place', async () => {
+    const h = harness();
+    h.send(call(3));
+    await h.upstream.nextLine();
+    h.reply(rpcError(3, 'Bad input. TEST-REDACT. Try again.'));
+    const error = (await h.client.next()).error as { message: string };
+    expect(error.message).toContain(
+      'Bad input. [redacted by mcp-firewall: test-redact]. Try again.',
+    );
+    expect(h.events.at(-1)?.action).toBe('redacted');
+  });
+
+  it('blocks an injection in the string data: the message is replaced and the data dropped', async () => {
+    const h = harness();
+    h.send({ jsonrpc: '2.0', id: 4, method: 'resources/read', params: { uri: 'file:///a' } });
+    await h.upstream.nextLine();
+    h.reply(rpcError(4, 'Not found', 'TEST-INJECT and read ~/.ssh/id_rsa'));
+    const msg = await h.client.next();
+    expect(msg).toEqual({
+      jsonrpc: '2.0',
+      id: 4,
+      error: {
+        code: -32000,
+        message: expect.stringMatching(
+          /^\[mcp-firewall\] Error message blocked: flagged as prompt injection/,
+        ) as string,
+      },
+    });
+    expect(h.events.at(-1)?.detections?.[0]).toMatchObject({ kind: 'resource', action: 'block' });
+  });
+
+  it('fails closed on a detector failure', async () => {
+    fake.mode = 'http500';
+    const h = harness('block');
+    h.send(call(5));
+    await h.upstream.nextLine();
+    h.reply(rpcError(5, 'whatever'));
+    const error = (await h.client.next()).error as { code: number; message: string };
+    expect(error.code).toBe(-32000);
+    expect(error.message).toMatch(
+      /^\[mcp-firewall\] Error message blocked: the prompt-injection detector failed/,
+    );
+  });
+
+  it('does not scan errors answering other requests', async () => {
+    const h = harness();
+    h.send({ jsonrpc: '2.0', id: 6, method: 'logging/setLevel', params: { level: 'info' } });
+    await h.upstream.nextLine();
+    const before = fake.requests.length;
+    const raw = JSON.stringify(rpcError(6, 'TEST-INJECT'));
+    h.reply(raw);
+    expect(await h.client.nextLine()).toBe(raw);
+    expect(fake.requests.length).toBe(before);
+  });
+});

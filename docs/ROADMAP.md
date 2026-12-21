@@ -93,7 +93,7 @@ Work top to bottom. Each milestone ends with something you can demo.
       block or detector failure, answer the server (an error for sampling, a decline for
       elicitation) and never forward the request. New detector source kinds `sampling` and `elicitation`, on both sides of the API
       and in docs/ARCHITECTURE.md#detector-api.
-- [ ] Scan error responses: the `message` and string `data` of a JSON-RPC error from a server.
+- [x] Scan error responses: the `message` and string `data` of a JSON-RPC error from a server.
       A blocked message is replaced with a notice; `code` and `id` are kept.
 - [ ] Link guard `strip_data`: as `strip_query`, and also cut path segments and subdomain labels
       that look like encoded data (long base64, base64url or hex runs). Add the a3-path-image

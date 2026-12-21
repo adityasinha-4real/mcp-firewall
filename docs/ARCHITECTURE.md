@@ -135,6 +135,7 @@ Possible actions on inbound content: `allow`, `annotate` (prefix content with a 
   - **Block:** the proxy answers the server itself and the client never sees the request. Sampling gets a JSON-RPC error with code `-1` (the spec's "user rejected"); elicitation gets `{"action": "decline"}`. In a batch, only the blocked element is answered and removed.
   - **Redact** can't cut a request in place, so it follows `redact_fallback`. A detector failure gets `on_detector_failure`, as everywhere else.
   - The link guard does not run on these: an elicitation URL is the point of the request.
+- **Error responses** (M8, `Inspector.inspectError`). A JSON-RPC error answering `tools/call`, `resources/read` or `prompts/get` reaches the model too, so its `message` and `data` (every string leaf) are scanned as that request's kind. Annotate prefixes the warning to `message`. Redact cuts in place. Block replaces `message` with a notice and drops `data`. `code` and the id are always kept. Errors answering other requests pass unscanned.
 - **Failing closed.** These all count as detector failures, and get `on_detector_failure` (default `block`):
   - an unreachable detector;
   - a timeout (`timeout_ms`, default `deadline_ms + 250`);
@@ -151,7 +152,6 @@ Possible actions on inbound content: `allow`, `annotate` (prefix content with a 
 - **Ordering.** The server-to-client pump awaits each scan before it writes, so messages keep their order: progress notifications still arrive before their result. A scan holds that direction up for at most the timeout; client-to-server traffic is not held up.
 - **Audit.** The event action is `annotated`, `redacted` (also used for withheld definitions) or `blocked`. The reason holds the score, the categories and the action. `raw` stays what the server sent, redacted for secrets like every payload.
 - **Known gaps:**
-  - The `message` of an error response isn't scanned.
   - Notifications aren't scanned.
   - Base64 `blob` resources aren't decoded, even when their MIME type is text.
 

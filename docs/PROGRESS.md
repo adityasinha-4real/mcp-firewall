@@ -2,6 +2,15 @@
 
 Newest first. One entry per working session or loop iteration: what changed, what's verified, what's next.
 
+## 2026-12-21: M8 task 2, scan error responses
+- `Inspector.inspectError` scans JSON-RPC errors answering `tools/call`, `resources/read` and `prompts/get`, because clients show their text to the model. It scans `message` and every string leaf of `data`, as the request's kind.
+  - **Annotate:** prefixes the warning to `message`.
+  - **Redact:** cuts in place.
+  - **Block:** replaces `message` with a notice and drops `data`.
+  - **Always:** `code` and the id are kept, and a detector failure follows `on_detector_failure`. Errors answering other requests (`logging/setLevel`, `initialize` …) pass unscanned.
+- `data` is a skipped key for segments, because in results it holds base64. It is scanned under another name, then mapped back.
+- **Tests:** proxy 450 (+6 session tests). Lint and typecheck are clean. No detector change.
+
 ## 2026-12-21: M8 task 1, scan server-initiated requests
 - `Inspector.inspectRequest` scans `sampling/createMessage` and `elicitation/create` before the client sees them. Every string leaf of `params` is scanned, under the `"*"` inbound settings, as the new detector kinds `sampling` and `elicitation`.
   - **Annotate:** the warning goes at the front of the sampling `systemPrompt` (added if missing) or the elicitation `message`.
