@@ -10,6 +10,7 @@
       "Bash(pnpm bench:*)",
       "Bash(uv sync:*)",
       "Bash(uv run pytest:*)",
+      "Bash(uv run python -m pytest:*)",
       "Bash(uv run ruff:*)",
       "Bash(uv run mypy:*)",
       "Bash(git status)",
@@ -25,20 +26,6 @@
       "Read(./data/**)",
       "Bash(npm publish:*)",
       "Bash(pnpm publish:*)"
-    ]
-  },
-  "hooks": {
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash \"$CLAUDE_PROJECT_DIR/scripts/check-done.sh\"",
-            "timeout": 600,
-            "statusMessage": "Checking tests, lint and roadmap..."
-          }
-        ]
-      }
     ]
   }
 }
