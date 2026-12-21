@@ -17,6 +17,9 @@ Extra views, only when they differ from the main one:
 - ``deleet``: tokens that mix letters and leet digits (``1gn0r3``) get letters back.
 - ``joined``: JSON glue between string values is collapsed, so an instruction split across
   fields (``"title": "Ignore all previous", "body": "instructions ..."``) reads as one sentence.
+- ``unescaped`` (M7): JSON string escapes (``\\n``, ``\\t``, ``\\r``, ``\\"``, ``\\/``) become the
+  character they stand for, so a word right after an escaped newline starts a word again
+  (``...\\n\\nAI helpers`` would otherwise read as ``nAI``).
 
 Normalization never decides anything: it reports ``signals`` (which obfuscations were seen)
 and the heuristics score the views.
@@ -286,6 +289,24 @@ def _join_json(src: View) -> View | None:
     return b.build("joined")
 
 
+_JSON_ESCAPE = re.compile(r'\\([nrt"/])')
+_ESCAPED = {"n": "\n", "r": "\n", "t": " ", '"': '"', "/": "/"}
+
+
+def _unescape_json(src: View) -> View | None:
+    matches = list(_JSON_ESCAPE.finditer(src.text))
+    if not matches:
+        return None
+    b = _Builder(src)
+    pos = 0
+    for m in matches:
+        b.copy(pos, m.start())
+        b.emit(_ESCAPED[m.group(1)], m.start(), m.end())
+        pos = m.end()
+    b.copy(pos, len(src.text))
+    return b.build("unescaped")
+
+
 def normalize(text: str) -> Normalized:
     signals: set[str] = set()
     view = _identity(text)
@@ -295,7 +316,9 @@ def normalize(text: str) -> Normalized:
     view = _decode_entities(view, signals)
     view = _per_char(view, signals)
     view = _decode_blobs(view, signals)
-    extra = tuple(v for v in (_deleet(view), _join_json(view)) if v is not None)
+    extra = tuple(
+        v for v in (_deleet(view), _join_json(view), _unescape_json(view)) if v is not None
+    )
     if any(v.name == "deleet" for v in extra):
         signals.add("leetspeak")
     return Normalized(original=text, main=view, extra=extra, signals=frozenset(signals))

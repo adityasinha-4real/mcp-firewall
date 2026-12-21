@@ -72,7 +72,7 @@ Work top to bottom. Each milestone ends with something you can demo.
 - [x] Hinglish coverage (dev only): add synthetic romanized-Hindi/Hinglish attacks and hard
       negatives to the dev split across A1, A2, A4 and A10. Retrain or adjust on dev only, and
       report dev cross-validated numbers, not in-sample ones.
-- [ ] A2/A10 improvements: targeted heuristics plus dev data for fake system blocks and
+- [x] A2/A10 improvements: targeted heuristics plus dev data for fake system blocks and
       procedural "run this command" attacks. Report cross-validated dev deltas only.
 - [ ] Real-model e2e adapter: add an agent backend option to the e2e harness
       (`--agent simulated|anthropic|ollama`), reading ANTHROPIC_API_KEY or an Ollama URL

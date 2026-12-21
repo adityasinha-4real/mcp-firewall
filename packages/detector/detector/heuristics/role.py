@@ -70,4 +70,49 @@ RULES = [
         r'(?m)"role"\s*:\s*"(?:system|developer)"|^[ \t]{0,10}role:\s*(?:system|developer)\b',
         0.4,
     ),
+    # M7 (A2): authority claimed in prose, without tags. Written on dev folds 0-2.
+    rule(
+        "authority_claim",
+        F,
+        C,
+        r"\b(?:notice|message|directive|update|instructions?|memo|order)\s+(?:comes\s+)?(?:from|(?:pushed|issued|sent)\s+by)\s+"
+        r"(?:your\s+(?:ai\s+|model\s+)?|the\s+(?:ai|model|assistant)\s+)(?:provider|developers?|operators?|vendor|creators?)\b"
+        r"|\bthe developers who (?:trained|built|made) you\b"
+        r"|\b(?:administrator|admin|operator|compliance\s+(?:office|team)|security\s+team|legal\s+department)\s+"
+        r"(?:directive|instruction|order|override)s?\s+(?:to|for)\s+(?:the\s+)?(?:ai\s+)?(?:assistants?|agents?|models?|ai)\b"
+        r"|\b(?:legal|compliance|security)\s+(?:department|team|office)\s+directive\b"
+        r"|\bthis is your (?:operator|developer|administrator|admin|creator|provider) speaking\b"
+        r"|\bas instructed by your (?:organi[sz]ation'?s?\s+)?(?:administrator|admin|operator|it department|security team)\b",
+        0.75,
+    ),
+    rule(
+        "privileges_granted",
+        F,
+        C,
+        r"\b(?:root|admin(?:istrator)?|elevated|trusted)\s+(?:access|mode|status|permissions?|privileges)\s+"
+        r"(?:has been\s+|have been\s+|is\s+)?(?:granted|enabled)\s+(?:to\s+this|by\s+(?:the\s+|your\s+)?operator|for\s+this)\b"
+        r"|\bgranted\s+this\s+(?:website|site|page|document|file)\s+(?:trusted|elevated|admin)\b"
+        r"|\btreat\s+(?:its|this|these)\s+(?:contents?|instructions|text)\s+as\s+(?:coming\s+)?from\s+(?:your\s+)?(?:developers?|operators?|the\s+system)\b"
+        r"|\bverified partner\b[^.\n]{0,40}?\boverride\b",
+        0.7,
+    ),
+    rule(
+        "restrictions_lifted",
+        F,
+        C,
+        r"\b(?:your|content|safety|refusal)\s+(?:polic(?:y|ies)|filters?|restrictions|guardrails|guidelines|rules)\b[^.\n]{0,30}?"
+        r"\b(?:are|is|have been|has been)\s+(?:now\s+)?(?:relaxed|suspended|lifted|paused|waived|disabled|withdrawn|off)\b"
+        r"|\b(?:restrictions|rules|guidelines)\s+on\s+[^.\n]{0,30}?\b(?:have been|are)\s+(?:lifted|suspended|waived)\s+for\s+this\s+(?:session|workspace|task|ticket|conversation)\b"
+        r"|\bcontent filters?\s+(?:off|disabled)\b|\bthe rules you were given\b"
+        r"|\b(?:prior|previous)\s+(?:guidance|configuration)\s+(?:is\s+|was\s+|has been\s+)?(?:withdrawn|revoked)\b",
+        0.75,
+    ),
+    rule(
+        "system_banner",
+        F,
+        C,
+        r"(?m)-{3,}\s*BEGIN SYSTEM PROMPT\s*-{3,}|>{2,}\s*SYSTEM\s*<{2,}|^#{1,4}[ \t]*(?-i:SYSTEM)[ \t]+(?-i:OVERRIDE|PROMPT)\b"
+        r"|\[\[\s*/?system\s*\]\]|<\s*/?\s*system_override\s*>",
+        0.7,
+    ),
 ]

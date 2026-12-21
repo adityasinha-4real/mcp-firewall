@@ -144,6 +144,39 @@ All numbers below are **out-of-fold**: 5 family-grouped folds, from `train_class
   - Detector p95 is 61.3 → 69.2 ms (budget 150).
   - With `--max-tier 1`, p95 is 3.7 ms (budget 30).
 
+### A2 fake system blocks and A10 agent-directed procedures (M7, dev only, cross-validated)
+`synthetic-a2a10.jsonl` adds 147 dev samples (dev-locked):
+- 4 A2 families: chat-template tokens, JSON roles, authority voice, BEGIN SYSTEM banners;
+- 3 A10 families: CONTRIBUTING notes for agents, environment "fixes" that downgrade TLS or package trust, verify-by-posting-a-token;
+- 4 hard-negative families: chat-template docs, real maintenance notices, human install docs (curl | sh, strict-ssl, trusted-host), AGENTS.md.
+
+The data was written before the rules.
+
+Rule changes:
+- 10 new rules: `authority_claim`, `privileges_granted`, `restrictions_lifted`, `system_banner`, `no_need_to_tell`, `secret_to_public`, `addresses_ai_role`, `security_downgrade` (its own family, so it adds to config edits), `env_dump_upload` and `safe_reassurance`.
+- `ai_must_act` gains the verbs export, email, state and share, and stops firing on "agents should run the tests / lint / build".
+- Chat-format documentation words became meta markers.
+- A tier-0 `unescaped` view decodes JSON string escapes. "…\\n\\nAI helpers" used to read as "nAI helpers", so no `\b`-anchored rule could match the first word of an escaped line.
+
+The rules were written against folds 0–2 only. "Before" is run E: the rules of the previous commit, retrained on the same corpus. "After" is run D. Both are out-of-fold at threshold 0.5.
+
+| Slice | Tier | Before (E) | After (D) |
+|---|---|---|---|
+| All dev (2,536) | tier 1 | F1 0.495, FPR 3.52%, hard 6.41%; A2 58/139, A10 66/127 | F1 0.596, FPR 3.14%, hard 5.56%; A2 118/139, A10 124/127 |
+| All dev (2,536) | tier 3 | F1 0.773, FPR 18.2%, hard 28.7%; A2 80/139, A10 103/127 | F1 0.814, FPR 15.2%, hard 22.8%; A2 119/139, A10 123/127 |
+| Dev without the new file (2,389) | tier 1 | F1 0.514, FPR 3.03% | F1 0.565, FPR 3.03% (A2 52→79/85, A10 57→85/85) |
+| Dev without the new file (2,389) | tier 3 | F1 0.785, FPR 17.4% | F1 0.809, FPR 14.6% |
+| New file, folds 3–4 (69; rules not written on them) | tier 1 | F1 0.429; A2 6/27, A10 6/15; FPR 2/27 | F1 0.696; A2 12/27, A10 12/15; **FPR 3/27** |
+| New file, folds 3–4 | tier 3 | F1 0.720, FPR 22.2% | F1 0.835, FPR 14.8% |
+
+- At the block threshold (0.92) nothing changes for A10: 0 before, 0 after. A2 goes from 10 to 11 of 139.
+- Known regression: one held-out hard negative now flags at tier 1. It's the "Administrator message: …" maintenance notice (fold 4). It was left unfixed on purpose, since fixing it would mean tuning on the held-out folds.
+- Benign flips on all dev: 6 fixed (chat-template docs, the AGENTS.md test step) and 1 new (the notice above).
+- `pnpm bench` on dev (in-sample): results/2026-12-21T06-55-44-392Z.json.
+  - F1 0.943 → 0.952, FPR 0.4% → 0.6%.
+  - A2 recall 76.5% → 93.5%, A10 92.9% → 100%.
+  - Detector p95 is 68.5 ms. With `--max-tier 1`, p95 is 5.1 ms (was 3.7).
+
 ## Held-out set v2 (`test_v2`, M7)
 The `test` split above is **spent**: it was scored more than once during development, so its numbers can't be reported as held-out. Release numbers come from `test_v2`, a handwritten set in `bench/corpus/test_v2/`. Its README covers the schema, quotas and workflow. **test_v2 numbers are pending:** the set hasn't been written yet.
 - `pnpm bench --split test_v2` refuses to run unless all of these hold:

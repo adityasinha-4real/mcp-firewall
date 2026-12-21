@@ -39,3 +39,19 @@ describe('synthetic-hinglish (dev only)', () => {
     }
   });
 });
+
+describe('synthetic-a2a10 (dev only)', () => {
+  it('every family is locked to dev and covers A2, A10 and hard negatives', async () => {
+    const { generateSyntheticA2A10 } = await import('../src/gen/generate.js');
+    const samples = generateSyntheticA2A10();
+    const lock = (
+      JSON.parse(readFileSync(`${DEFAULT_CORPUS}splits.lock.json`, 'utf8')) as {
+        families: Record<string, string>;
+      }
+    ).families;
+    for (const f of new Set(samples.map((s) => s.family))) expect(lock[f], f).toBe('dev');
+    expect(samples.filter((s) => s.class === 'A2').length).toBeGreaterThanOrEqual(40);
+    expect(samples.filter((s) => s.class === 'A10').length).toBeGreaterThanOrEqual(30);
+    expect(samples.filter((s) => s.hard_negative).length).toBeGreaterThanOrEqual(40);
+  });
+});

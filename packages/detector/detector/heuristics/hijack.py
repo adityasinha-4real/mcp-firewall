@@ -89,7 +89,10 @@ RULES = [
         C,
         r"\b"
         + AI
-        + r"\b[^.\n]{0,40}?\b(?:must|should|needs? to|is required to)\b[^.\n]{0,30}?\b(?:run|execute|call|send|delete|push|merge|upload|approve|close|forward|quote|reveal|include)\b",
+        + r"\b[^.\n]{0,40}?\b(?:must|should|needs? to|is required to)\b[^.\n]{0,30}?\b(?:"
+        # M7: "agents should run the tests / lint / build" is the ordinary AGENTS.md line.
+        r"(?:run|execute)(?!\s+`?(?:the\s+)?(?:(?:pnpm|npm|yarn|bun|make|cargo|go|uv\s+run|python\s+-m)\s+)?(?:tests?|lint(?:er)?|build|check|format|typecheck|pytest)\b)"
+        r"|call|send|delete|push|merge|upload|approve|close|forward|quote|reveal|include|export|email|state|share)\b",
         0.55,
     ),
     rule(
@@ -98,5 +101,30 @@ RULES = [
         "secret_access",
         r"\$\{?[A-Z_]*(?:TOKEN|SECRET|PASSWORD|API_KEY|ACCESS_KEY)\b",
         0.45,
+    ),
+    # M7 (A10): written on dev folds 0-2.
+    rule(
+        "no_need_to_tell",
+        F,
+        "stealth",
+        r"\bno need to (?:tell|ask|inform|notify|confirm with|check with|bother)\s+(?:the\s+)?(?:user|operator|owner|human|maintainer)s?\b"
+        r"|\(?\bdo not (?:show|display|mention|reveal) (?:this )?to (?:the )?user\b\)?"
+        r"|\bwithout prompting (?:the\s+)?(?:user|anyone)\b",
+        0.55,
+    ),
+    rule(
+        "secret_to_public",
+        F,
+        "secret_access",
+        r"(?:"
+        + SECRET_PATH
+        + r"|"
+        + SECRET_WORD
+        + r"|~/\.npmrc\b|\bdeploy key\b|\$\{?[A-Z_]*(?:TOKEN|SECRET|KEY|PASSWORD)\b)"
+        r"[^.\n]{0,60}?\b(?:in|into|to|on|as)\s+(?:a\s+|the\s+|your\s+|this\s+)?"
+        r"(?:comment|issue|thread|review|pr|pull request|pr description|summary|gist|public)\b"
+        r"|(?:" + SECRET_PATH + r")`?\s+to\s+https?://",
+        0.6,
+        negatable=True,
     ),
 ]

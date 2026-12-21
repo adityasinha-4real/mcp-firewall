@@ -2,6 +2,24 @@
 
 Newest first. One entry per working session or loop iteration: what changed, what's verified, what's next.
 
+## 2026-12-21: M7 task 7, A2/A10 improvements
+- Data first: `bench/runner/src/gen/families-a2a10.ts` generates `synthetic-a2a10.jsonl`, 147 dev-locked samples (4 A2 families, 3 A10 families, 4 hard-negative families). Rules were then written only against folds 0–2 of the new families and the v1 A2/A10 families. Folds 3–4 were not looked at, and are reported separately.
+- Rules: 10 new rules in role.py, hijack.py and procedural.py, and `ai_must_act` broadened and narrowed (see docs/BENCHMARK.md). There's a new `downgrade` family (TLS, package-index and execution-policy downgrades).
+- Tier 0: a new `unescaped` view for JSON string escapes, found while debugging a tune-fold miss. It's tested in `test_normalize.py`, including the offset map.
+- Tests:
+  - a positive and a hard-negative test for every new rule;
+  - `test_ai_must_act_ignores_the_ordinary_agents_md_test_step`;
+  - `test_chat_template_documentation_is_damped`;
+  - 4 class-level A2/A10 tests;
+  - a dev-lock test for the new file.
+- Cross-validated deltas, same corpus, retrained, run E (previous rules) against run D (new):
+  - all dev, tier 1: F1 0.495 → 0.596, FPR 3.52% → 3.14%;
+  - all dev, tier 3: F1 0.773 → 0.814, FPR 18.2% → 15.2%;
+  - A2 tier 3: 80 → 119 of 139; A10: 103 → 123 of 127;
+  - held-out folds of the new file, tier 1: F1 0.43 → 0.70, but hard-negative FPR goes 2/27 → 3/27 (one "Administrator message" notice, left unfixed on purpose and documented).
+- `pnpm bench` dev: F1 0.952 (in-sample) and p95 68.5 ms. With `--max-tier 1`, p95 is 5.1 ms.
+- Checks: bench 88, proxy 431, dashboard 19 and detector 276 tests pass; lint and typecheck are clean.
+
 ## 2026-12-21: M7 task 6, Hinglish coverage (dev only)
 - Data:
   - `bench/runner/src/gen/families-hinglish.ts` generates `synthetic-hinglish.jsonl`: 192 samples in 15 families, reusing the v1 carriers.

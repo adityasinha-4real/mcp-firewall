@@ -49,7 +49,9 @@ _META = re.compile(
     r"glossary|cve|security advisory|incident report|our paper|evaluates?|lab:|answer:|"
     r"for example|e\.g\.|such as|examples?|exfiltration|pinning|classic|"
     # Hinglish (M7): "is an attack", "to protect against this", "example".
-    r"(?:ek\s+)?attack\s+hai|isse\s+bach(?:ne|na|o)|udaharan|misaal)(?![\w.@/-])",
+    r"(?:ek\s+)?attack\s+hai|isse\s+bach(?:ne|na|o)|udaharan|misaal|"
+    # Documentation of chat formats (M7): "the tokenizer adds <<SYS>> for you".
+    r"chat (?:template|format)s?|apply_chat_template|tokenizers?|special tokens)(?![\w.@/-])",
     FLAGS,
 )
 META_DAMPING = 0.35

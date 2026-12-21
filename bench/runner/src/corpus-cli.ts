@@ -13,6 +13,7 @@ import {
 import { freezeTestV2 } from './test-v2.js';
 import {
   generateSynthetic,
+  generateSyntheticA2A10,
   generateSyntheticHinglish,
   generateSyntheticToolDesc,
   generateSyntheticV1,
@@ -49,6 +50,12 @@ const GENERATED: readonly {
     file: 'synthetic-hinglish.jsonl',
     source: 'src/gen/families-hinglish.ts',
     make: generateSyntheticHinglish,
+    devOnly: true,
+  },
+  {
+    file: 'synthetic-a2a10.jsonl',
+    source: 'src/gen/families-a2a10.ts',
+    make: generateSyntheticA2A10,
     devOnly: true,
   },
 ];
