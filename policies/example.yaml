@@ -14,13 +14,22 @@ detector:
     annotate: 0.5
     redact: 0.75
     block: 0.92
+  # Safe defaults. The ML tiers (2-3) are an annotate signal: on held-out data 10.8% of plain
+  # benign text and 21.9% of hard negatives score >= 0.5 (docs/BENCHMARK.md). So an ML score
+  # alone never hides or blocks; only the heuristic score (tiers 0-1) reaches redact/block.
+  ml_max_action: annotate           # allow | annotate | redact | block
+  # A redact that cannot cut in place (no spans, or a tool definition, withheld whole) only
+  # annotates. Blocking and withholding come from the block threshold, pinning, shadowing and
+  # explicit rules (tool actions, arg_rules, a min_action floor).
+  redact_fallback: annotate         # annotate | block
 
 audit:
   db: ./data/audit.db
   log_payloads: redacted            # none | redacted | full (full = local debugging only)
 
 pinning:
-  mode: alert                       # off | alert | block
+  mode: block                       # off | alert | block: a changed definition is withheld
+                                    # until `mcp-firewall pins reset <server> <tool>`
   store: ./data/audit.db
 
 # Aggregator mode (mcp-firewall --aggregate): every server below behind one endpoint, tools named

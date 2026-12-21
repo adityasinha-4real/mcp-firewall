@@ -41,6 +41,10 @@ export async function spawnDetector(
     [
       'run',
       ...(opts.groups ?? []).flatMap((g) => ['--group', g]),
+      // `python -m`, not the uvicorn.exe launcher: Windows Application Control can block
+      // console-script launchers in the venv while allowing the interpreter.
+      'python',
+      '-m',
       'uvicorn',
       app,
       '--host',

@@ -97,6 +97,7 @@ const scanner: Scanner = (input) => {
           score: 0.8,
           label: 'injection',
           tierReached: 3,
+          heuristicScore: 0.8, // the span is a tier-1 rule
           spans: [{ start: at, end: at + 6, rule: 'imperative_override', score: 0.8 }],
           categories: ['instruction_override'],
           latencyMs: 4,
@@ -128,6 +129,7 @@ function harness(logPayloads: LogPayloads = 'redacted') {
       detector: {
         thresholds: { annotate: 0.5, redact: 0.75, block: 0.92 },
         on_detector_failure: 'block',
+        redact_fallback: 'block', // a redact-level definition is withheld, as this test expects
       },
     }),
     onEvent: (e) => {

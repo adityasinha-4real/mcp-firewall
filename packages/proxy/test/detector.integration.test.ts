@@ -49,7 +49,17 @@ beforeAll(async () => {
   url = `http://127.0.0.1:${String(port)}`;
   service = spawn(
     uv,
-    ['run', 'uvicorn', 'detector.app:app', '--host', '127.0.0.1', '--port', String(port)],
+    [
+      'run',
+      'python',
+      '-m',
+      'uvicorn',
+      'detector.app:app',
+      '--host',
+      '127.0.0.1',
+      '--port',
+      String(port),
+    ],
     {
       cwd: DETECTOR_DIR,
       stdio: 'ignore',

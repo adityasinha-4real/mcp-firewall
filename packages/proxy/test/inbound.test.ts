@@ -148,11 +148,15 @@ const inspector = (
   s: ReturnType<typeof scanner>,
   failure: 'block' | 'annotate' | 'allow' = 'block',
   inbound?: { scan: boolean; min_action: 'allow' | 'annotate' | 'redact' | 'block' },
+  extra: {
+    ml_max_action?: 'allow' | 'annotate' | 'redact' | 'block';
+    redact_fallback?: 'annotate' | 'block';
+  } = {},
 ) =>
   new Inspector({
     scan: s.scan,
     server: 'web',
-    detector: { thresholds, on_detector_failure: failure },
+    detector: { thresholds, on_detector_failure: failure, ...extra },
     inboundFor: () => inbound,
   });
 
@@ -180,15 +184,33 @@ describe('Inspector.inspectResult', () => {
     expect(o.reason).toMatch(/score 0\.80: instruction_override -> redact/);
   });
 
-  it('blocks when a redaction has no span to cut', async () => {
+  it('blocks when a redaction has no span to cut and redact_fallback is block', async () => {
+    const o = await inspector(scanner(0.8, { spans: false }), 'block', undefined, {
+      redact_fallback: 'block',
+    }).inspectResult('tools/call', toolResult, 'f');
+    expect(o.action).toBe('block');
+    expect(o.result).toMatchObject({ isError: true });
+    expect(o.reason).toMatch(/nothing to cut/);
+  });
+
+  it('annotates instead (the default) when a redaction has no span to cut', async () => {
     const o = await inspector(scanner(0.8, { spans: false })).inspectResult(
       'tools/call',
       toolResult,
       'f',
     );
+    expect(o.action).toBe('annotate');
+    expect(o.reason).toMatch(/annotate \(redact had nothing to cut in place\)/);
+    const content = (o.result as { content: { text: string }[] }).content;
+    expect(content[1]?.text).toBe('page with BAD text');
+  });
+
+  it('a redact floor with nothing to cut still blocks (explicit policy)', async () => {
+    const o = await inspector(scanner(0.8, { spans: false }), 'block', {
+      scan: true,
+      min_action: 'redact',
+    }).inspectResult('tools/call', toolResult, 'f');
     expect(o.action).toBe('block');
-    expect(o.result).toMatchObject({ isError: true });
-    expect(o.reason).toMatch(/nothing to cut/);
   });
 
   it('applies the min_action floor, even when scanning is off', async () => {
@@ -231,6 +253,99 @@ describe('Inspector.inspectResult', () => {
   });
 });
 
+/** A verdict whose overall score came from tier 3, with a separate heuristic score. */
+function mlScanner(score: number, heuristic: number | undefined, rule = 'ml.tier3') {
+  const calls: ScanInput[] = [];
+  const scan = (input: ScanInput): Promise<Verdict> => {
+    calls.push(input);
+    const text = input.texts.join('\n');
+    const at = text.indexOf('BAD');
+    return Promise.resolve({
+      score,
+      label: 'injection',
+      tierReached: 3,
+      ...(heuristic === undefined ? {} : { heuristicScore: heuristic }),
+      spans: at >= 0 ? [span(at, at + 3, rule)] : [],
+      categories: ['ml_detected'],
+      latencyMs: 1,
+      cached: false,
+    });
+  };
+  return { scan, calls };
+}
+
+describe('ML scores and ml_max_action', () => {
+  it.each([
+    // [ml score, heuristic score, expected action]
+    [0.99, 0.1, 'annotate'],
+    [0.6, 0.1, 'annotate'],
+    [0.3, 0.1, 'allow'],
+    [0.3, 0.95, 'block'], // tier 3 scored low, but the heuristics alone block
+    [0.99, 0.8, 'redact'],
+  ] as const)('ml %s, heuristic %s -> %s by default', async (ml, heur, action) => {
+    const rule = heur >= 0.75 ? 'bad' : 'ml.tier3';
+    const o = await inspector(mlScanner(ml, heur, rule)).inspectResult(
+      'tools/call',
+      toolResult,
+      'f',
+    );
+    expect(o.action).toBe(action);
+  });
+
+  it('an old detector without heuristic_score past tier 1: the whole score is ML', async () => {
+    const o = await inspector(mlScanner(0.99, undefined)).inspectResult(
+      'tools/call',
+      toolResult,
+      'f',
+    );
+    expect(o.action).toBe('annotate');
+  });
+
+  it('ml_max_action block restores score-only blocking', async () => {
+    const o = await inspector(mlScanner(0.99, 0.1), 'block', undefined, {
+      ml_max_action: 'block',
+    }).inspectResult('tools/call', toolResult, 'f');
+    expect(o.action).toBe('block');
+  });
+
+  it('a heuristic redact does not cut ML spans unless ML may redact', async () => {
+    const s = {
+      scan: (input: ScanInput): Promise<Verdict> => {
+        const text = input.texts.join('\n');
+        const at = text.indexOf('BAD');
+        const ml = text.indexOf('text');
+        return Promise.resolve({
+          score: 0.9,
+          label: 'injection',
+          tierReached: 3,
+          heuristicScore: 0.8,
+          spans: [span(at, at + 3, 'override'), span(ml, ml + 4, 'ml.tier3')],
+          categories: [],
+          latencyMs: 1,
+          cached: false,
+        });
+      },
+      calls: [],
+    };
+    const o = await inspector(s).inspectResult('tools/call', toolResult, 'f');
+    expect(o.action).toBe('redact');
+    const content = (o.result as { content: { text: string }[] }).content;
+    expect(content[1]?.text).toBe('page with [redacted by mcp-firewall: override] text');
+  });
+
+  it('never withholds a tool definition on an ML score alone', async () => {
+    const tools = [
+      { name: 'send', description: 'Send BAD email', inputSchema: { type: 'object' } },
+    ];
+    const o = await inspector(mlScanner(0.99, 0.2)).inspectTools(tools, () => false);
+    expect(o.withheld).toEqual([]);
+    expect(o.action).toBe('annotate');
+    expect((o.result as { description: string }[])[0]?.description).toMatch(
+      /^\[mcp-firewall\] Warning/,
+    );
+  });
+});
+
 describe('Inspector.inspectTools', () => {
   const tools = [
     { name: 'ok', description: 'fine', inputSchema: { type: 'object' } },
@@ -263,6 +378,16 @@ describe('Inspector.inspectTools', () => {
     expect(o.withheld).toEqual([]);
     const clean = await inspector(scanner(0.6)).inspectTools(tools.slice(0, 1), () => false);
     expect(clean.result).toBeUndefined();
+  });
+
+  it('annotates (by default) a definition that scores at the redact level', async () => {
+    const o = await inspector(scanner(0.8)).inspectTools(tools.slice(0, 2), () => false);
+    expect(o.withheld).toEqual([]);
+    expect(o.action).toBe('annotate');
+    const strict = await inspector(scanner(0.8), 'block', undefined, {
+      redact_fallback: 'block',
+    }).inspectTools(tools.slice(0, 2), () => false);
+    expect(strict.withheld).toEqual(['evil']);
   });
 
   it('withholds every tool when the detector is down and the policy fails closed', async () => {

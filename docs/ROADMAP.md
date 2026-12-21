@@ -48,7 +48,7 @@ Work top to bottom. Each milestone ends with something you can demo.
 - [ ] [HUMAN] Publish to npm as `mcp-firewall`, and the detector as a Docker image
 
 ## M7: Hardening before release
-- [ ] Safe defaults: the shipped default policy and `bootstrap` config never hide or block on
+- [x] Safe defaults: the shipped default policy and `bootstrap` config never hide or block on
       ML score alone. ML scores only annotate. Blocking or withholding comes only from
       pinning, shadowing, explicit policy rules, or the heuristic tier at >= 0.92. Add tests
       that assert the default config's behaviour for each of these.

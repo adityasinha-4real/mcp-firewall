@@ -80,6 +80,8 @@ describe('config loader: valid files', () => {
       deadline_ms: 120,
       on_detector_failure: 'block',
       thresholds: { annotate: 0.5, redact: 0.75, block: 0.92 },
+      ml_max_action: 'annotate',
+      redact_fallback: 'annotate',
       cache_size: 2048,
       max_scan_chars: 1_000_000,
     });

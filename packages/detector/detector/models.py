@@ -63,6 +63,9 @@ class ScanResponse(_Strict):
     score: Score
     label: Label
     tier_reached: Tier
+    # The tier 0-1 score alone. Tier 3's score replaces it in ``score``; the proxy needs it to
+    # keep ML-only scores to annotation (``ml_max_action``).
+    heuristic_score: Score = 0.0
     spans: list[Span] = Field(default_factory=list)
     categories: list[str] = Field(default_factory=list)
     latency_ms: float = Field(ge=0.0)

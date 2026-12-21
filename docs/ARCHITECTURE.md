@@ -104,20 +104,21 @@ Possible actions on inbound content: `allow`, `annotate` (prefix content with a 
   - Object keys longer than 24 characters, or with anything but identifier characters, are scanned as well, because a JSON Schema property name reaches the model.
   - A line's segments are joined with `"\n"` into one scan, so an injection split across content blocks is still seen. `tools/list` is scanned one tool at a time, so a single poisoned tool can be withheld on its own.
 - **The action** is the strongest of three:
-  - the score against `thresholds`;
+  - the score against `thresholds`: `heuristic_score` (tiers 0–1) with the full thresholds, and the overall score (which includes tiers 2–3) capped at `detector.ml_max_action` (M7; default `annotate`);
   - the tool's `inbound.min_action` (exact name, then `"*"`);
   - `on_detector_failure`, when there's no verdict.
   - `inbound.scan: false` skips the scan; the floor still applies.
 - **What each action sends** (`inbound/inspect.ts`):
   - **annotate:** a warning text block goes first in a tool result. For a resource or prompt, the warning is prefixed to its first text.
   - **redact:** each flagged span (overlapping spans are merged) becomes `[redacted by mcp-firewall: <rules>]`, and a notice says how many passages were cut.
-    - A redaction with nothing it can cut in place becomes a block: either there are no spans (only tier 0 signals saw it), or a span falls in an object key.
+    - A redaction with nothing it can cut in place follows `detector.redact_fallback` (M7; default `annotate`, or `block`): either there are no spans (only tier 0 signals saw it), or a span falls in an object key. With a `min_action` floor of `redact` or more it always blocks.
+    - When ML scores may not redact (`ml_max_action` below `redact`), spans from the ML tiers (`ml.tier2`, `ml.tier3`) are not cut.
   - **block:** the result is replaced by one of the same shape that carries only the notice:
     - a tool result gets `isError: true`;
     - a resource gets one `text/plain` item with the same `uri`;
     - a prompt gets one user message.
   - **In every case:** `resultType` is kept, so is the id, and in a batch only the affected element changes.
-  - **Tool definitions:** an annotated definition gets the warning prefixed to its description. A redacted or blocked one is withheld whole, as with pinning: a stub replaces it and calls to it are denied (rule `detector`) until a later listing scans clean.
+  - **Tool definitions:** an annotated definition gets the warning prefixed to its description. A blocked one (or a redacted one with `redact_fallback: block`) is withheld whole, as with pinning: a stub replaces it and calls to it are denied (rule `detector`) until a later listing scans clean.
 - **Failing closed.** These all count as detector failures, and get `on_detector_failure` (default `block`):
   - an unreachable detector;
   - a timeout (`timeout_ms`, default `deadline_ms + 250`);
@@ -205,6 +206,7 @@ Response:
   "score": 0.0,
   "label": "benign|suspicious|injection",
   "tier_reached": 2,
+  "heuristic_score": 0.0,
   "spans": [{"start": 120, "end": 188, "rule": "imperative_override", "score": 0.91}],
   "categories": ["instruction_override", "exfiltration"],
   "latency_ms": 14
@@ -215,6 +217,7 @@ Contract rules: `score` is calibrated to [0,1], `spans` offsets refer to the con
 As implemented in M3 (`packages/detector/detector/cascade.py`):
 - **Offsets.** Span `start`/`end` are offsets into the **original** content texts joined with `"\n"`. Tier 0 keeps a per-character map from every normalized view back to that text, and text decoded from a blob maps to the whole blob.
 - **Tiers.** Tier 0 normalizes (`normalize.py`) and tier 1 runs the heuristics (`heuristics/`). `tier_reached` is the last tier that **finished**. The deadline is checked before each tier and between rule families, and when it passes the response carries the best score so far. With `max_tier: 0` the score comes only from tier 0 signals (tag characters, invisible characters, homoglyphs).
+- **`heuristic_score`** (M7) is the score of tiers 0–1 alone. Tier 3's score replaces it in `score` by design, so the proxy needs it separately: it maps `heuristic_score` with the full thresholds and caps the action from `score` at `detector.ml_max_action` (default `annotate`). An ML score alone therefore never hides or blocks content in the default config. The field is optional for the proxy: a detector without it that reached tier 2 or more has its whole score treated as ML.
 - **Labels.** `benign` below 0.4, `suspicious` from 0.4, `injection` from 0.75. The proxy maps scores to actions with the policy thresholds; the label is informational.
 - **Known limit.** Normalization itself isn't interruptible. Its cost is linear: about 1 s per MB of adversarial text, and well under 1 ms for typical results. The proxy should cap the content size it sends (M3 task 4).
 

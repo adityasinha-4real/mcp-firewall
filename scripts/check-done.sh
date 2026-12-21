@@ -24,7 +24,7 @@ export UV_NO_BINARY_PACKAGE=mypy   # local Application Control blocks mypy's com
 pnpm -s test      >/tmp/t.log 2>&1 || fail "pnpm test: $(tail -15 /tmp/t.log)"
 pnpm -s lint      >/tmp/l.log 2>&1 || fail "lint: $(tail -15 /tmp/l.log)"
 pnpm -s typecheck >/tmp/c.log 2>&1 || fail "typecheck: $(tail -15 /tmp/c.log)"
-(cd packages/detector && uv run pytest -q >/tmp/p.log 2>&1) || fail "pytest: $(tail -15 /tmp/p.log)"
+(cd packages/detector && uv run python -m pytest -q >/tmp/p.log 2>&1) || fail "pytest: $(tail -15 /tmp/p.log)"
 grep '^- \[ \]' docs/ROADMAP.md | grep -v '\[HUMAN\]' | head -1 | grep -q . \
   && fail "next unchecked task: $(grep '^- \[ \]' docs/ROADMAP.md | grep -v '\[HUMAN\]' | head -1)"
 

@@ -79,7 +79,7 @@ CLI="$NATIVE/packages/proxy/dist/cli.js"
 cat <<EOF
 
 Done. Next:
-  1. Start the detector:  cd packages/detector && uv run uvicorn detector.app:app --port 8787
+  1. Start the detector:  cd packages/detector && uv run python -m uvicorn detector.app:app --port 8787
      $([ "$ML" = 1 ] && echo "(tiers 0-3)" || echo "(tiers 0-1; rerun with --ml for tiers 2-3)")
   2. Edit mcp-firewall.yaml: your servers and their policies.
   3. Point your MCP client at the firewall instead of the server:

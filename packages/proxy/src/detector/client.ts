@@ -33,6 +33,12 @@ export interface Verdict {
   readonly score: number;
   readonly label: 'benign' | 'suspicious' | 'injection';
   readonly tierReached: number;
+  /**
+   * The score of the deterministic tiers (0-1) alone. Tier 3's score replaces it in `score`, so
+   * the proxy needs it separately to keep ML scores to `ml_max_action`. Absent from detectors
+   * that predate the field.
+   */
+  readonly heuristicScore?: number;
   readonly spans: readonly Span[];
   readonly categories: readonly string[];
   readonly latencyMs: number;
@@ -41,6 +47,14 @@ export interface Verdict {
 }
 
 export type Scanner = (input: ScanInput) => Promise<Verdict>;
+
+/**
+ * The deterministic (tier 0-1) score of a verdict. A detector without `heuristic_score` that
+ * stopped at tier 1 or below gave a heuristic score anyway; past tier 1 the heuristic part is
+ * unknown, so it counts as 0 and the whole score is treated as ML (capped by `ml_max_action`).
+ */
+export const heuristicOf = (v: Verdict): number =>
+  v.heuristicScore ?? (v.tierReached <= 1 ? v.score : 0);
 
 export class DetectorError extends Error {
   override readonly name = 'DetectorError';
@@ -51,6 +65,7 @@ const ScanResponseSchema = z.object({
   score: z.number().min(0).max(1),
   label: z.enum(['benign', 'suspicious', 'injection']),
   tier_reached: z.int().min(0).max(3),
+  heuristic_score: z.number().min(0).max(1).optional(),
   spans: z.array(
     z.object({
       start: z.int().min(0),
@@ -183,6 +198,7 @@ export class DetectorClient {
       score: best.verdict.score,
       label: best.verdict.label,
       tierReached: Math.min(...parts.map((p) => p.verdict.tierReached)),
+      heuristicScore: Math.max(...parts.map((p) => heuristicOf(p.verdict))),
       spans,
       categories: [...new Set(parts.flatMap((p) => p.verdict.categories))],
       latencyMs: Math.max(...parts.map((p) => p.verdict.latencyMs)),
@@ -215,6 +231,7 @@ export class DetectorClient {
       score: r.score,
       label: r.label,
       tierReached: r.tier_reached,
+      ...(r.heuristic_score === undefined ? {} : { heuristicScore: r.heuristic_score }),
       spans: r.spans,
       categories: r.categories,
       latencyMs: r.latency_ms,

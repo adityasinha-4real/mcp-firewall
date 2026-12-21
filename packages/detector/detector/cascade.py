@@ -88,11 +88,13 @@ def run(
     norm = normalize(text)
     tier_reached = 0
     score = 0.0
+    heuristic_score = 0.0
     spans: list[Span] = []
     categories: list[str] = []
     if request.max_tier >= 1 and not expired():
         result = heuristics.scan(norm, expired)
         score = result.score
+        heuristic_score = score
         categories = list(result.categories)
         spans = [
             Span(start=m.start, end=m.end, rule=m.rule, score=round(m.weight, 4))
@@ -122,11 +124,13 @@ def run(
         score = heuristics.noisy_or(
             [w for s, w in heuristics.SIGNAL_WEIGHTS.items() if s in norm.signals]
         )
+        heuristic_score = score
     return ScanResponse(
         request_id=request.request_id,
         score=round(min(1.0, max(0.0, score)), 4),
         label=label_for(score),  # type: ignore[arg-type]
         tier_reached=tier_reached,
+        heuristic_score=round(min(1.0, max(0.0, heuristic_score)), 4),
         spans=spans,
         categories=categories,
         latency_ms=(clock() - started) * 1000,

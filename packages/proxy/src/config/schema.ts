@@ -56,6 +56,18 @@ export const DetectorConfigSchema = z
     timeout_ms: z.int().positive().max(60_000).optional(),
     on_detector_failure: DetectorFailureActionSchema.default('block'),
     thresholds: ThresholdsSchema.default({ annotate: 0.5, redact: 0.75, block: 0.92 }),
+    /**
+     * The strongest action an ML score (tiers 2-3) can cause on its own. The heuristic score
+     * (tiers 0-1, `heuristic_score` in the detector response) is mapped with the full
+     * thresholds. Default `annotate`: an ML score never hides or blocks content by itself.
+     */
+    ml_max_action: InboundActionSchema.default('annotate'),
+    /**
+     * What a score-driven `redact` becomes when nothing can be cut in place (no spans, or a tool
+     * definition, which is withheld whole). Default `annotate`: only the block threshold blocks
+     * or withholds. A `min_action` floor of `redact` or more always falls back to `block`.
+     */
+    redact_fallback: z.enum(['annotate', 'block']).default('annotate'),
     /** Verdicts kept in memory, keyed by a hash of the content. 0 turns the cache off. */
     cache_size: z.int().min(0).max(1_000_000).default(2048),
     /** Content longer than this is not scanned and counts as a detector failure. */

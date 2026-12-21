@@ -39,6 +39,7 @@ def test_scan_returns_contract_shape() -> None:
         "score",
         "label",
         "tier_reached",
+        "heuristic_score",
         "spans",
         "categories",
         "latency_ms",

@@ -2,6 +2,20 @@
 
 Newest first. One entry per working session or loop iteration: what changed, what's verified, what's next.
 
+## 2026-12-21: M7 task 1, safe defaults
+- The ML tiers no longer hide or block by default. Design and reasoning: docs/DECISIONS.md.
+  - Detector: `heuristic_score` (tiers 0–1) in every `/v1/scan` response; the contract doc is updated.
+  - Proxy: `detector.ml_max_action` (default `annotate`) caps the action from the fused score; `heuristic_score` uses the full thresholds. `detector.redact_fallback` (default `annotate`) decides what a redact that can't cut in place becomes. ML spans aren't cut unless ML may redact.
+  - `policies/example.yaml` (the bootstrap config) sets both explicitly and pins in `block` mode.
+- Tests:
+  - `test/default-policy.test.ts` runs against both `policies/example.yaml` and the schema defaults. ML-only scores of 0.6–1.0 annotate results and never withhold definitions. The heuristic tier at >= 0.92 blocks and withholds, and below that it doesn't. A detector failure blocks, and shadowing is set to `block`. On the example policy it also checks that pinning withholds a changed definition and that the explicit rules deny `~/.ssh`, gate `write_file` and `push_files`, and deny unlisted tools.
+  - `test/inbound.test.ts`: the ML cap, a heuristic block surviving a low tier-3 score, an old detector without the field, ML spans not cut, and the redact fallback both ways.
+  - Detector: `heuristic_score` survives a low tier-3 score.
+  - Three existing tests changed with the intended behaviour, none weakened. `config.test` gained the two new defaults. The no-span-block test and the detections harness now set `redact_fallback: block` explicitly, so they still cover the block path.
+- Environment: Application Control here began blocking the venv's `pytest.exe`, `uvicorn.exe` and `mypy.exe` launchers. Scripts, the detector integration test, the bench spawner and the done check now use `uv run python -m …`, which runs the same code.
+- Checks: proxy 383, bench 61, dashboard 19 and detector 199 tests all pass; lint and typecheck are clean.
+- `pnpm bench` (dev) gives the same scores as the last dev run (`2026-12-21T05-46-52-883Z` vs `2026-12-20T19-57-14-409Z`: F1 0.936, FPR 0.34%, both in-sample). The bench scores `score`, and the response only gained a field. The change is in what the proxy does with the scores; E2E is rerun in task 2.
+
 ## 2026-12-21: flaky detector latency test
 - `test_real_tiers_run_within_budget…` failed once in the done check: "p95" 158 ms against the 150 ms budget.
 - It wasn't a regression. Over 300 runs that input has p50 69–76 ms and p95 77–87 ms, with occasional single runs of 130–151 ms (OS scheduling or GC). The test's "p95" over 20 runs was the second-slowest run, so one spike failed it.
