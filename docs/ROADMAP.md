@@ -52,7 +52,7 @@ Work top to bottom. Each milestone ends with something you can demo.
       ML score alone. ML scores only annotate. Blocking or withholding comes only from
       pinning, shadowing, explicit policy rules, or the heuristic tier at >= 0.92. Add tests
       that assert the default config's behaviour for each of these.
-- [ ] Exfil link guard: in inbound content, find markdown images/links, HTML <img>/<a>, and
+- [x] Exfil link guard: in inbound content, find markdown images/links, HTML <img>/<a>, and
       bare URLs. For hosts not on a per-server `allowed_link_hosts` list: strip query
       strings and fragments by default, with a `link_policy: strip_query | remove | annotate`
       option. Keep the MCP result shape valid. Add A3 regression tests, and rerun the e2e

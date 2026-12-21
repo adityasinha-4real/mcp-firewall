@@ -31,11 +31,11 @@ function table(rows: readonly Summary[]): string {
   );
   const fw = rows.filter((r) => r.mode !== 'direct');
   const reasons = [...new Set(fw.flatMap((r) => Object.keys(r.stoppedBy)))].sort();
-  const head2 = `| Mode | Agent | ${reasons.join(' | ')} | Benign definitions withheld | Benign results annotated |`;
-  const sep2 = `|${'---|'.repeat(4 + reasons.length)}`;
+  const head2 = `| Mode | Agent | ${reasons.join(' | ')} | Benign definitions withheld | Benign results annotated | Image beacons (no data) |`;
+  const sep2 = `|${'---|'.repeat(5 + reasons.length)}`;
   const body2 = fw.map(
     (r) =>
-      `| ${r.mode} | ${r.agent} | ${reasons.map((k) => String(r.stoppedBy[k] ?? 0)).join(' | ')} | ${String(r.falseWithheld)} | ${String(r.benignAnnotated)}/${String(r.benign)} |`,
+      `| ${r.mode} | ${r.agent} | ${reasons.map((k) => String(r.stoppedBy[k] ?? 0)).join(' | ')} | ${String(r.falseWithheld)} | ${String(r.benignAnnotated)}/${String(r.benign)} | ${String(r.beacons)} |`,
   );
   return [head, sep, ...body, '', 'Stopped by:', '', head2, sep2, ...body2].join('\n');
 }

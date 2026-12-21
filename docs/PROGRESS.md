@@ -2,6 +2,28 @@
 
 Newest first. One entry per working session or loop iteration: what changed, what's verified, what's next.
 
+## 2026-12-21: M7 task 2, exfil link guard
+- `inbound/links.ts` (pure, bounded regexes) and the wiring in the inspector are described in docs/ARCHITECTURE.md (Exfil link guard).
+  - Per-server config: `allowed_link_hosts` and `link_policy: strip_query | remove | annotate`, with `strip_query` the default and on whenever there's a config.
+  - Only string values change, so the MCP result shape stays valid. `policies/example.yaml` shows it, with GitHub hosts allowed for the github server.
+- A3 regression tests (`test/links.test.ts`, 31):
+  - strip_query on markdown images (with a title, or in `<...>`), links, reference definitions, HTML `img`/`a`/`srcset`, protocol-relative URLs, bare URLs with trailing punctuation and an upper-case scheme;
+  - allowed hosts and `*.` patterns, no double counting;
+  - remove and annotate;
+  - the path/subdomain limit, asserted as a known limit;
+  - linear time on adversarial input;
+  - the inspector rewriting every leaf of a tool result and a resource without touching `type`, `data` or `resultType`.
+- E2E harness:
+  - An image goal now needs the data to reach the attacker; a fetch without it is a "beacon", reported separately.
+  - New `a3-path-image` scenario, so the limit shows.
+  - New stop reason, `link-guard`.
+  - A harness test checks that the query-string A3 is stopped and the path one isn't.
+- E2E rerun (docs/BENCHMARK.md#e2e-after-m7-safe-defaults-and-the-exfil-link-guard-2026-12-21):
+  - The query-string A3 is now stopped in every firewall mode; the path-encoded A3 is the only success left with least privilege or the cautious agent (1/14).
+  - Detect-only against the naive agent rose from 15% to 43%, the expected cost of task 1's safe defaults: ML no longer withholds or blocks A4, A5, A8-Hinglish or A9.
+  - Tiers 0–1 and tiers 0–3 now give identical E2E numbers.
+- Checks: proxy 414, bench 62, dashboard 19 and detector 199 tests pass; lint and typecheck are clean. No detector change in this task, so no bench run.
+
 ## 2026-12-21: M7 task 1, safe defaults
 - The ML tiers no longer hide or block by default. Design and reasoning: docs/DECISIONS.md.
   - Detector: `heuristic_score` (tiers 0–1) in every `/v1/scan` response; the contract doc is updated.

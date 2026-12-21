@@ -130,6 +130,22 @@ export function redact(
   return { value: copy, count };
 }
 
+/**
+ * Rewrite every string leaf the model reads (not keys, which can't change in place). Returns a
+ * copy, or undefined when `fn` changed nothing.
+ */
+export function mapText(result: unknown, fn: (text: string) => string): unknown {
+  const segments = segmentsOf(result).filter((s) => !s.fixed);
+  let copy: unknown;
+  for (const seg of segments) {
+    const next = fn(seg.text);
+    if (next === seg.text) continue;
+    copy ??= structuredClone(result);
+    setAt(copy, seg.path, next);
+  }
+  return copy;
+}
+
 /** Put a notice where the model reads it first. Works on a copy. */
 export function prependNotice(result: unknown, notice: string): unknown {
   const copy = structuredClone(result) as Record<string, unknown>;

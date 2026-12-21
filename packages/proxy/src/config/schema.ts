@@ -155,6 +155,13 @@ export const ServerConfigSchema = z
     headers: z.record(z.string().min(1), z.string()).optional(),
     /** Argument rules for every tool of this server, by argument name (e.g. any `path`). */
     arg_rules: z.record(z.string().min(1), ArgRuleSchema).optional(),
+    /**
+     * Exfil link guard (A3): links in this server's results to hosts not on `allowed_link_hosts`
+     * get `link_policy` (default `strip_query`; `remove` or `annotate`). Patterns as in
+     * `allow_hosts`. Omitted means no host is allowed.
+     */
+    allowed_link_hosts: z.array(z.string().min(1)).optional(),
+    link_policy: z.enum(['strip_query', 'remove', 'annotate']).optional(),
     /** Limit for all tool calls of this server in one proxy session. */
     rate_limit: RateLimitSchema.optional(),
     tools: z.record(z.string().min(1), ToolPolicySchema).default({}),

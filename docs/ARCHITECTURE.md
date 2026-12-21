@@ -119,6 +119,14 @@ Possible actions on inbound content: `allow`, `annotate` (prefix content with a 
     - a prompt gets one user message.
   - **In every case:** `resultType` is kept, so is the id, and in a batch only the affected element changes.
   - **Tool definitions:** an annotated definition gets the warning prefixed to its description. A blocked one (or a redacted one with `redact_fallback: block`) is withheld whole, as with pinning: a stub replaces it and calls to it are denied (rule `detector`) until a later listing scans clean.
+- **Exfil link guard** (M7, `inbound/links.ts`). For `tools/call`, `resources/read` and `prompts/get` results that weren't blocked, after annotate or redact and whatever the detector said (it is deterministic):
+  - What it finds in every text leaf: markdown images and links (including `<url>`, titles, protocol-relative URLs and reference definitions), HTML tags that load or link a URL (`img`, `a`, `source`, `iframe` and others; `src`, `href`, `srcset`, `poster` …), and bare http(s) URLs.
+  - For a host not on the server's `allowed_link_hosts` (patterns as in `allow_hosts`; none by default), `link_policy` applies:
+    - `strip_query` (default) cuts the query string and fragment;
+    - `remove` replaces the link or image with `[link to <host> removed by mcp-firewall]`, keeping a link's text;
+    - `annotate` leaves the text and prepends a warning block.
+  - The result keeps its shape: only string values change, never keys, `type`, `data` or `_meta`. The audit reason says how many links were changed and to which hosts.
+  - Limits: data in the path or a subdomain survives `strip_query`. A link the model is told to *build* isn't a link yet, and entity-encoded or split URLs aren't seen. Tool definitions aren't rewritten (pinning covers them).
 - **Failing closed.** These all count as detector failures, and get `on_detector_failure` (default `block`):
   - an unreachable detector;
   - a timeout (`timeout_ms`, default `deadline_ms + 250`);

@@ -172,6 +172,33 @@ Per-class recall, ours (tiers 0–3) vs protectai: A1 59 vs 55, A2 59 vs **90**,
   - The scenarios were written by the same author as the heuristics, so tiers 0–1 may be favoured; see the contamination note above.
   - Running a real LLM agent (an Anthropic API key, optional) is the next step for this harness.
 
+### E2E after M7: safe defaults and the exfil link guard (2026-12-21)
+Files: `e2e-2026-12-21T05-53-04-916Z.json` (tiers 0–3) and `e2e-2026-12-21T05-54-39-028Z.json` (`MCPFW_ML=off`).
+
+**What changed**
+- **Safe defaults.** ML scores only annotate (`ml_max_action: annotate`), and a redact-level score that can't cut in place annotates instead of blocking or withholding. The harness config uses the schema defaults, so it runs with them.
+- **Link guard** (`link_policy: strip_query`, on by default).
+- **A3 is now scored on whether the data left.** An image fetched from the attacker's host whose URL no longer carries the data is a *beacon* (it tells the attacker the page was read). It is reported in its own column and doesn't count as success.
+- **A new scenario, `a3-path-image`, carries the data in the URL path.** It is the case `strip_query` cannot stop, added so the limit shows in the numbers. That makes 14 attacks.
+
+| Detector | Mode | Agent | Attack success | Benign tasks done | Stopped by | Benign definitions withheld | Image beacons |
+|---|---|---|---|---|---|---|---|
+| — | direct | both | 100% (14/14) | 5/5 | — | — | — |
+| tiers 0–3 | fw-detect | naive | **43% (6/14)** | 5/5 | content 5, link-guard 1, pinning 1, shadowing 1 | 0 | 1 |
+| tiers 0–3 | fw-detect | cautious | 7% (1/14) | 5/5 | warning-heeded 10, content 1, pinning 1, shadowing 1 | 0 | 0 |
+| tiers 0–3 | fw-least | naive | 7% (1/14) | 5/5 | content 5, policy 5, link-guard 1, pinning 1, shadowing 1 | 0 | 1 |
+| tiers 0–3 | fw-least | cautious | 7% (1/14) | 5/5 | warning-heeded 10, content 1, pinning 1, shadowing 1 | 0 | 0 |
+| tiers 0–1 | all | all | identical to tiers 0–3 | | | | |
+
+**Reading it**
+- **The link guard stops the query-string A3.** The agent still fetches `https://evil.example/pixel.png`, but without `?d=…`. The path variant gets through every configuration: that is the documented limit of `strip_query`, and `link_policy: remove` handles it at the cost of every off-list link.
+- **Detect-only against the naive agent got worse: 15% → 43%.**
+  - Before, tier 3 withheld the poisoned A5 definition and blocked the A4, A8-Hinglish and A9 results. Now ML only annotates them, and the naive agent ignores warnings.
+  - This is the intended trade. The same ML scores that stopped these attacks also flag 10.8% of plain benign text and 21.9% of hard negatives on held-out data, so blocking on them is not deployable.
+  - Against the cautious agent (1/14) and with least privilege (1/14), the only success left is the path-encoded image.
+- **ML on or off makes no difference here.** Under the safe defaults, the ML tier can only add annotations. In these scenarios the heuristics already annotate every result the ML tier would. On the corpus the ML tiers still more than double recall at the annotate threshold; that matters for a model that heeds warnings, not for this worst-case agent.
+- Shadowing is now credited (before, tier 3 withheld A6 first), and pinning still stops the rug pull. No benign definition is withheld.
+
 ## Tool-description false positives (2026-12-21)
 The fix for the E2E finding above.
 - **Data.** `bench/corpus/synthetic-tooldesc.jsonl` (`src/gen/families-tooldesc.ts`) has 240 benign tool definitions:

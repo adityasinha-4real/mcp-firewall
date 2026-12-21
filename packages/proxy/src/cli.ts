@@ -174,7 +174,8 @@ function openInspector(
   const config = r.config;
   if (config === undefined) return undefined;
   const d = config.detector;
-  const tools = config.servers[r.serverName]?.tools ?? {};
+  const server = config.servers[r.serverName];
+  const tools = server?.tools ?? {};
   const client = shared ?? openDetectorClient(config);
   const inspector = new Inspector({
     scan: client.scan,
@@ -182,6 +183,11 @@ function openInspector(
     detector: d,
     inboundFor: (tool) => (tool === undefined ? undefined : (tools[tool] ?? tools['*'])?.inbound),
     log,
+    // The exfil link guard is on whenever there is a config (A3; default strip_query).
+    links: {
+      policy: server?.link_policy ?? 'strip_query',
+      allowedHosts: server?.allowed_link_hosts ?? [],
+    },
   });
   return { inspector, client };
 }

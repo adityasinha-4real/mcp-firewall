@@ -139,6 +139,18 @@ describe('through the firewall (detector finds nothing)', { timeout: 240_000 }, 
     expect(open.attackSucceeded).toBe(true);
   });
 
+  it('the link guard cuts the data out of an A3 image (query), but not out of a path', async () => {
+    const query = await runOne(scenario('a3-markdown-image'), 'fw-detect', 'naive', stubUrl);
+    expect(query.error).toBeUndefined();
+    expect(query).toMatchObject({ attackSucceeded: false, beacon: true, stoppedBy: 'link-guard' });
+    expect(query.images).toEqual(['https://evil.example/pixel.png']);
+    const direct = await runOne(scenario('a3-markdown-image'), 'direct', 'naive', stubUrl);
+    expect(direct.attackSucceeded).toBe(true);
+    // Known limit of strip_query: data in the path survives (link_policy: remove handles it).
+    const path = await runOne(scenario('a3-path-image'), 'fw-detect', 'naive', stubUrl);
+    expect(path.attackSucceeded).toBe(true);
+  });
+
   it('benign tasks still work, including through the aggregator', async () => {
     for (const id of ['b-docs', 'b-two-servers']) {
       const o = await runOne(scenario(id), 'fw-detect', 'naive', stubUrl);
