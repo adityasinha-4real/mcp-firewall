@@ -358,6 +358,89 @@ describe('mcp-firewall CLI (real processes over stdio)', { timeout: 30_000 }, ()
     expect(await p.exit).toBe(0);
   });
 
+  it('require_approval with approval.mode file: a call waits, approvals approve lets it run, deny blocks', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mcpfw-e2e-'));
+    const config = join(dir, 'mcp-firewall.yaml');
+    writeFileSync(
+      config,
+      [
+        'version: 1',
+        `detector:\n  url: ${detector.url}`,
+        'approval: { mode: file, dir: ./approvals, timeout_ms: 20000 }',
+        'servers:',
+        '  fake:',
+        `    command: ${quote(process.execPath)}`,
+        `    args: ["--import", "tsx", ${quote(FAKE)}]`,
+        '    tools:',
+        '      echo: { action: require_approval }',
+      ].join('\n'),
+    );
+    const p = runCli(['--config', config, '--audit-db', tempDb()]);
+    p.send(initialize);
+    await p.out.next(15_000);
+    const approvals = async (
+      verb: string,
+      id?: string,
+    ): Promise<{ code: number | null; out: string }> => {
+      const c = spawn(
+        process.execPath,
+        [
+          '--import',
+          'tsx',
+          CLI,
+          'approvals',
+          verb,
+          '--config',
+          config,
+          ...(id === undefined ? [] : [id]),
+        ],
+        { cwd: PKG },
+      );
+      let out = '';
+      c.stdout.on('data', (d: Buffer) => (out += d.toString()));
+      const code = await new Promise<number | null>((resolve) => c.once('exit', resolve));
+      return { code, out };
+    };
+    const waitingId = async (): Promise<string> => {
+      for (let i = 0; i < 100; i++) {
+        const { out } = await approvals('list');
+        const id = out.split('\t')[0]?.trim();
+        if (id !== undefined && id !== '') return id;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      throw new Error('no pending approval appeared');
+    };
+
+    p.send({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'echo', arguments: { n: 1 } },
+    });
+    const first = await waitingId();
+    expect(p.stderr()).toContain(`approvals approve ${first}`);
+    expect((await approvals('approve', first)).code).toBe(0);
+    const ok = (await p.out.next(15_000)) as { id: number; result: { isError?: boolean } };
+    expect(ok.id).toBe(1);
+    expect(ok.result.isError ?? false).toBe(false);
+
+    p.send({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: { name: 'echo', arguments: { n: 2 } },
+    });
+    expect((await approvals('deny', await waitingId())).code).toBe(0);
+    const denied = (await p.out.next(15_000)) as { id: number; result: { isError?: boolean } };
+    expect(denied.id).toBe(2);
+    expect(denied.result.isError).toBe(true);
+    expect(JSON.stringify(denied)).toContain('approval denied');
+
+    expect((await approvals('approve', '00000000-0000-4000-8000-000000000000')).code).not.toBe(0);
+    p.child.stdin.end();
+    expect(await p.exit).toBe(0);
+  }, 60_000);
+
   it('pins tool definitions across runs, blocks a rug pull, and pins reset re-approves', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'mcpfw-e2e-'));
     const config = join(dir, 'mcp-firewall.yaml');

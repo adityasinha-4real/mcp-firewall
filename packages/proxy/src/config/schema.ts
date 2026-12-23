@@ -179,8 +179,19 @@ export const AggregatorConfigSchema = z.strictObject({
   shadowing: z.enum(['off', 'alert', 'block']).default('block'),
 });
 
+/** How `require_approval` calls are approved. `off` denies them (fail closed). */
+export const ApprovalConfigSchema = z.strictObject({
+  /** `file`: an out-of-band queue answered with `mcp-firewall approvals approve|deny <id>`. */
+  mode: z.enum(['off', 'file']).default('off'),
+  /** The queue directory, relative to the config file. Keep it outside every server's roots. */
+  dir: z.string().min(1).default('./data/approvals'),
+  /** Deny an approval that takes longer than this. */
+  timeout_ms: z.number().int().positive().max(3_600_000).default(120_000),
+});
+
 export const FirewallConfigSchema = z.strictObject({
   version: z.literal(1),
+  approval: ApprovalConfigSchema.prefault({}),
   aggregator: AggregatorConfigSchema.prefault({}),
   detector: DetectorConfigSchema.prefault({}),
   audit: AuditConfigSchema.prefault({}),
@@ -193,6 +204,7 @@ export const FirewallConfigSchema = z.strictObject({
 });
 
 export type FirewallConfig = z.infer<typeof FirewallConfigSchema>;
+export type ApprovalConfig = z.infer<typeof ApprovalConfigSchema>;
 export type ServerConfig = z.infer<typeof ServerConfigSchema>;
 export type ToolPolicy = z.infer<typeof ToolPolicySchema>;
 export type ArgRule = z.infer<typeof ArgRuleSchema>;

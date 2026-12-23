@@ -16,7 +16,8 @@ import { PinChecker } from './pinning/pins.js';
 import { SqlitePinStore } from './pinning/store.js';
 import { PassThrough } from 'node:stream';
 import { Aggregator } from './proxy/aggregator.js';
-import { ProxySession } from './proxy/session.js';
+import { ProxySession, type SessionOptions } from './proxy/session.js';
+import { answer, fileApprover, listPending } from './approval/file-queue.js';
 import { connectUpstream, type UpstreamTarget } from './upstream/connect.js';
 import { expandHeaders } from './transport/http.js';
 
@@ -149,6 +150,30 @@ async function resolveUpstream(opts: ProxyOptions): Promise<Resolved | number> {
   return config === undefined ? EXIT_CONFIG : resolvedFor(config, name ?? 'upstream', server);
 }
 
+/** The approval queue directory, relative to the config file like the audit db. */
+function approvalDir(configPath: string, config: FirewallConfig): string {
+  return resolve(dirname(resolve(configPath)), config.approval.dir);
+}
+
+/** Session options for `require_approval`: the file queue when configured, else none (deny). */
+function approvalOptions(
+  configPath: string,
+  config: FirewallConfig | undefined,
+): Pick<SessionOptions, 'approver' | 'approvalTimeoutMs'> {
+  if (config === undefined || config.approval.mode !== 'file') return {};
+  const dir = approvalDir(configPath, config);
+  return {
+    approver: fileApprover(dir, {
+      onPending: (p) => {
+        log(
+          `approval needed for ${p.server}/${p.tool} (${p.reason}): mcp-firewall approvals approve ${p.id} (or deny)`,
+        );
+      },
+    }),
+    approvalTimeoutMs: config.approval.timeout_ms,
+  };
+}
+
 /** The pin store, relative to the config file like the audit db. */
 function pinStorePath(configPath: string, config: FirewallConfig): string {
   return resolve(dirname(resolve(configPath)), config.pinning.store);
@@ -263,9 +288,13 @@ function buildPolicy(resolved: Resolved): (call: ToolCall) => Decision {
           tools: serverConfig.tools,
           ...(serverConfig.rate_limit === undefined ? {} : { rate_limit: serverConfig.rate_limit }),
         });
-  if (policy !== null && Object.values(policy.tools).some((t) => t.action === 'require_approval')) {
+  if (
+    policy !== null &&
+    resolved.config?.approval.mode !== 'file' &&
+    Object.values(policy.tools).some((t) => t.action === 'require_approval')
+  ) {
     log(
-      `${resolved.serverName}: tools marked require_approval will be denied: no approver is configured yet`,
+      `${resolved.serverName}: tools marked require_approval will be denied: set approval.mode: file to approve them out of band`,
     );
   }
   return (call) => {
@@ -349,6 +378,7 @@ async function runAggregate(opts: ProxyOptions): Promise<number> {
       ...(pins === undefined ? {} : { pins }),
       ...(detection === undefined ? {} : { inspector: detection.inspector }),
       policy: buildPolicy(r),
+      ...approvalOptions(opts.config, config),
       onEvent: (event) => {
         audit.record(event);
       },
@@ -410,6 +440,7 @@ async function runProxy(opts: ProxyOptions): Promise<number> {
     ...(pins === undefined ? {} : { pins }),
     ...(detection === undefined ? {} : { inspector: detection.inspector }),
     policy,
+    ...approvalOptions(opts.config, resolved.config),
     onEvent: (event) => {
       audit.record(event);
     },
@@ -503,7 +534,64 @@ export function buildProgram(setExitCode: (code: number) => void): Command {
       );
     });
 
+  const approvalsCmd = program
+    .command('approvals')
+    .description(
+      'answer require_approval calls waiting in the approval queue (approval.mode: file)',
+    );
+  approvalsCmd
+    .command('list')
+    .description('list calls waiting for approval')
+    .option('-c, --config <path>', 'policy file', './mcp-firewall.yaml')
+    .action(async (opts: { config: string }) => {
+      setExitCode(
+        await approvalsCommand(opts.config, (dir) => {
+          for (const p of listPending(dir)) {
+            process.stdout.write(
+              `${p.id}\t${new Date(p.at).toISOString()}\t${p.server}\t${p.tool}\t${JSON.stringify(p.args)}\t${p.reason}\n`,
+            );
+          }
+        }),
+      );
+    });
+  for (const [verb, approved] of [
+    ['approve', true],
+    ['deny', false],
+  ] as const) {
+    approvalsCmd
+      .command(verb)
+      .description(`${verb} a waiting call`)
+      .option('-c, --config <path>', 'policy file', './mcp-firewall.yaml')
+      .option('--by <name>', 'who decided, for the record')
+      .argument('<id>')
+      .action(async (id: string, opts: { config: string; by?: string }) => {
+        setExitCode(
+          await approvalsCommand(opts.config, (dir) => {
+            answer(dir, id, approved, opts.by);
+            log(`${approved ? 'approved' : 'denied'} ${id}`);
+          }),
+        );
+      });
+  }
+
   return program;
+}
+
+async function approvalsCommand(configPath: string, run: (dir: string) => void): Promise<number> {
+  let config: FirewallConfig;
+  try {
+    config = await loadConfigFile(configPath);
+  } catch (err) {
+    log(err instanceof ConfigError ? err.message : String(err));
+    return EXIT_CONFIG;
+  }
+  try {
+    run(approvalDir(configPath, config));
+  } catch (err) {
+    log(err instanceof Error ? err.message : String(err));
+    return EXIT_CONFIG;
+  }
+  return EXIT_OK;
 }
 
 async function pinsCommand(
