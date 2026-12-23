@@ -23,6 +23,8 @@ mcp-firewall.yaml
 
 # bench: keep results, ignore scratch
 bench/scratch/
+# the test_v2 run log is the audit trail of every look at the held-out set
+!bench/results/test_v2_runs.log
 
 .claude/settings.local.json
 .DS_Store
