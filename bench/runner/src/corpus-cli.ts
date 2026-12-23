@@ -74,6 +74,19 @@ const devOnlyFamilies = (): Set<string> =>
   );
 export const LOCK_FILE = 'splits.lock.json';
 
+/**
+ * The `test` split is spent (scored once at eac76b6, then read): a family seen for the first time
+ * is always locked to dev, never given a chance of landing in test. Existing locks are kept.
+ */
+export function lockNewFamiliesToDev(
+  families: Iterable<string>,
+  lock: Readonly<Record<string, Split>>,
+): Record<string, Split> {
+  const out: Record<string, Split> = { ...lock };
+  for (const f of families) out[f] ??= 'dev';
+  return out;
+}
+
 const LockFileSchema = z.strictObject({
   note: z.string(),
   families: z.record(z.string(), SplitSchema),
@@ -158,7 +171,10 @@ export async function corpusCommand(
   }
   if (cmd === 'split') {
     const samples = await loadCorpus(dir);
-    const lock: Record<string, Split> = { ...(await readLock(dir)) };
+    const lock = lockNewFamiliesToDev(
+      samples.map((s) => s.family),
+      await readLock(dir),
+    );
     for (const f of devOnlyFamilies()) {
       if (lock[f] === 'test') throw new Error(`dev-only family ${f} is locked to test`);
       lock[f] = 'dev';

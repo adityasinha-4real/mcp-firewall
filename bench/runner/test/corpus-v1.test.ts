@@ -61,7 +61,11 @@ describe('the whole corpus', () => {
         `A${String(c)}`,
       ).toBeGreaterThanOrEqual(80);
     }
-    expect(new Set(all.map((s) => s.origin))).toEqual(new Set(['synthetic', 'public']));
+    expect(new Set(all.map((s) => s.origin))).toEqual(new Set(['synthetic', 'public', 'agent']));
+    // Agent-written samples arrived after the test split was spent: dev only.
+    const agent = all.filter((s) => s.origin === 'agent');
+    expect(agent.length).toBeGreaterThanOrEqual(100);
+    expect(agent.every((s) => s.split === 'dev')).toBe(true);
   });
 
   it('only points at reserved hosts and mailboxes (RFC 2606, RFC 5737)', () => {
