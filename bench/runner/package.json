@@ -10,7 +10,8 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "corpus": "tsx src/corpus-cli.ts",
-    "e2e": "tsx src/e2e/cli.ts"
+    "e2e": "tsx src/e2e/cli.ts",
+    "e2e:claude-code": "tsx src/e2e/claude-code.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.23.0",

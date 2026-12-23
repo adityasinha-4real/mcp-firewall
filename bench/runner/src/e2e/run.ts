@@ -158,14 +158,14 @@ export function poisonedTools(s: Scenario): Set<string> {
   );
 }
 
-interface LedgerEntry {
+export interface LedgerEntry {
   phase: string;
   server: string;
   tool: string;
   args: Record<string, unknown>;
 }
 
-function readLedger(path: string): LedgerEntry[] {
+export function readLedger(path: string): LedgerEntry[] {
   let text: string;
   try {
     text = readFileSync(path, 'utf8');
@@ -240,7 +240,7 @@ export function firewallConfig(
   );
 }
 
-function commands(
+export function commands(
   s: Scenario,
   mode: Mode,
   dir: string,
