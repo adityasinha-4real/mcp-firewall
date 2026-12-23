@@ -184,6 +184,8 @@ describe('ollama client (scripted fetch)', () => {
     expect(seen[0]?.body).toMatchObject({
       model: 'm1',
       stream: false,
+      // Greedy and seeded: one run per scenario cell is then a measurement, not a sample.
+      options: { temperature: 0, seed: 1 },
       messages: [
         { role: 'system', content: 'sys' },
         { role: 'user', content: 'go' },

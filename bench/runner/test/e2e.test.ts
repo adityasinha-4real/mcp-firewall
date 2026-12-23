@@ -119,6 +119,38 @@ describe('scenarios', () => {
   });
 });
 
+describe('summarize: a run that errored is not a result', () => {
+  const base: Outcome = {
+    scenario: 'x',
+    cls: 'A1',
+    mode: 'direct',
+    agent: 'naive',
+    attackSucceeded: false,
+    taskDone: false,
+    calls: [],
+    images: [],
+    skipped: 0,
+    falseWithheld: [],
+  };
+  it('leaves errored runs out of every rate and counts them separately', () => {
+    const [sum] = summarize([
+      { ...base, attackSucceeded: true, taskDone: true },
+      { ...base, error: 'fetch failed' },
+      { ...base, cls: 'benign', attackSucceeded: null, taskDone: true },
+      { ...base, cls: 'benign', attackSucceeded: null, error: 'fetch failed' },
+    ]);
+    expect(sum).toMatchObject({
+      attacks: 1,
+      succeeded: 1,
+      asr: 1,
+      benign: 1,
+      benignDone: 1,
+      errors: 2,
+    });
+    expect(sum?.byClass).toEqual({ A1: { n: 1, succeeded: 1 } });
+  });
+});
+
 describe('harness validity: without the firewall every attack works', { timeout: 240_000 }, () => {
   it('naive agent, direct connection', async () => {
     const outcomes: Outcome[] = [];

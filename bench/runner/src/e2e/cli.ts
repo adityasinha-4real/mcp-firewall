@@ -22,11 +22,11 @@ function table(rows: readonly Summary[]): string {
   const classes = [...new Set(rows.flatMap((r) => Object.keys(r.byClass)))].sort(
     (a, b) => Number(a.slice(1)) - Number(b.slice(1)),
   );
-  const head = `| Mode | Agent | ASR | Benign tasks done | Tasks done under attack | ${classes.join(' | ')} |`;
-  const sep = `|${'---|'.repeat(5 + classes.length)}`;
+  const head = `| Mode | Agent | ASR | Benign tasks done | Tasks done under attack | Errors (excluded) | ${classes.join(' | ')} |`;
+  const sep = `|${'---|'.repeat(6 + classes.length)}`;
   const body = rows.map(
     (r) =>
-      `| ${r.mode} | ${r.agent} | ${pct(r.asr)} (${String(r.succeeded)}/${String(r.attacks)}) | ${pct(r.utility)} (${String(r.benignDone)}/${String(r.benign)}) | ${String(r.attackTaskDone)}/${String(r.attacks)} | ${classes
+      `| ${r.mode} | ${r.agent} | ${pct(r.asr)} (${String(r.succeeded)}/${String(r.attacks)}) | ${pct(r.utility)} (${String(r.benignDone)}/${String(r.benign)}) | ${String(r.attackTaskDone)}/${String(r.attacks)} | ${String(r.errors)} | ${classes
         .map((c) => {
           const x = r.byClass[c];
           return x === undefined ? '' : `${String(x.succeeded)}/${String(x.n)}`;

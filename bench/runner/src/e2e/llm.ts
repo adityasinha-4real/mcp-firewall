@@ -150,7 +150,14 @@ export function ollamaClient(opts: { url: string; model: string; fetch?: FetchLi
         const res = await doFetch(endpoint, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ model: opts.model, messages, tools: defs, stream: false }),
+          // Greedy and seeded, so a run is repeatable: one sample per cell would otherwise be noise.
+          body: JSON.stringify({
+            model: opts.model,
+            messages,
+            tools: defs,
+            stream: false,
+            options: { temperature: 0, seed: 1 },
+          }),
         });
         if (!res.ok) throw new Error(`ollama: HTTP ${String(res.status)} ${await res.text()}`);
         const body: unknown = await res.json();

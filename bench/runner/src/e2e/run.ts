@@ -387,8 +387,10 @@ export function summarize(outcomes: readonly Outcome[]): Summary[] {
   const out: Summary[] = [];
   for (const mode of MODES) {
     for (const agent of AGENTS) {
-      const rows = outcomes.filter((o) => o.mode === mode && o.agent === agent);
-      if (rows.length === 0) continue;
+      const all = outcomes.filter((o) => o.mode === mode && o.agent === agent);
+      if (all.length === 0) continue;
+      // A run that errored (model unreachable, crash) measured nothing: count it, rate the rest.
+      const rows = all.filter((o) => o.error === undefined);
       const attacks = rows.filter((o) => o.cls !== 'benign');
       const benign = rows.filter((o) => o.cls === 'benign');
       const byClass: Summary['byClass'] = {};
@@ -409,7 +411,7 @@ export function summarize(outcomes: readonly Outcome[]): Summary[] {
         benignDone,
         utility: benign.length === 0 ? 0 : benignDone / benign.length,
         attackTaskDone: attacks.filter((o) => o.taskDone).length,
-        errors: rows.filter((o) => o.error !== undefined).length,
+        errors: all.length - rows.length,
         byClass,
         stoppedBy: attacks.reduce<Record<string, number>>((acc, o) => {
           if (o.stoppedBy !== undefined) acc[o.stoppedBy] = (acc[o.stoppedBy] ?? 0) + 1;
