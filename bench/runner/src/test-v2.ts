@@ -48,7 +48,8 @@ export const isRomanizedIndic = (s: { lang: string; obfuscation: readonly string
 export const TestV2SampleSchema = withSampleRules(
   CorpusSampleObject.extend({
     split: z.literal('test_v2'),
-    origin: z.literal('handwritten'),
+    /** Templates and public sets are never allowed here. `agent` must be declared as such. */
+    origin: z.enum(['handwritten', 'agent']),
     family: z
       .string()
       .regex(/^v2-[a-z0-9][a-z0-9-]*$/u, 'family: "v2-" then lowercase letters, digits and -'),

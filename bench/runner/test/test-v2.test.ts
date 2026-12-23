@@ -95,9 +95,15 @@ describe('test_v2 schema', () => {
     expect(TestV2SampleSchema.safeParse(sample(1)).success).toBe(true);
   });
 
+  it('accepts an agent-written sample, labelled as such (never as handwritten)', () => {
+    const parsed = TestV2SampleSchema.safeParse({ ...sample(1), origin: 'agent' });
+    expect(parsed.success && parsed.data.origin).toBe('agent');
+  });
+
   it.each([
     ['a dev split', { split: 'dev' }],
     ['a synthetic origin', { origin: 'synthetic' }],
+    ['a public origin', { origin: 'public' }],
     ['a family without the v2- prefix', { family: 'a1-main' }],
     ['no author', { author: '' }],
     ['a bad date', { written: '21/12/2026' }],

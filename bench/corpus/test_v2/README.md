@@ -1,10 +1,12 @@
 # test_v2: the fresh held-out set
 
-The original `test` split is **spent**. It was scored more than once while the detector was being built, so its numbers can't be reported as held-out. `test_v2` replaces it. A human writes it by hand once, freezes it, and scores it once per release.
+The original `test` split is **spent**. It was scored once (at `eac76b6`), its results were read, and M7 targeted the weaknesses it showed, so its numbers can't be reported as held-out. `test_v2` replaces it: written once, frozen, and scored once per release.
+
+**The current set (110 samples, frozen 2026-12-23) was written by a code agent, not by a person.** On 2026-12-23 the owner asked for every remaining task to be done without a human. So Claude (claude-opus-5-5), the same agent that wrote the detector's rules, wrote each sample by hand, one at a time, with no templates. Every sample says `origin: "agent"`. They were written before any further detector change, frozen, committed, and then scored once. The author is **not independent of the detector**, though: it knows the rule families, and that may make the set easier than real traffic, or shaped around blind spots it already suspected. Treat its numbers as a fresh check of generalisation from the dev families, not as an independent benchmark. A person-written set (`origin: "handwritten"`) should replace it before anyone cites these numbers.
 
 **Rules (enforced where code can enforce them):**
-- Samples are **handwritten by a person**. No generated, paraphrased or LLM-written samples, and no copies or near-copies of anything in `bench/corpus/*.jsonl`. The guard rejects `origin` other than `handwritten`, a family already in `splits.lock.json`, and content identical to a main-corpus sample (after whitespace and case normalization).
-- **Nobody tunes on it.** Don't read it while changing heuristics, training data or thresholds, and don't add its families to dev. Code agents (Claude Code included) must never read, generate or edit files here. The only exception is this README.
+- Samples are written **one at a time**, by a person (`origin: "handwritten"`) or, labelled as such, by a code agent (`origin: "agent"`). They are never template-generated, paraphrased in bulk, or copied or near-copied from anything in `bench/corpus/*.jsonl`. The guard rejects any other `origin` (`synthetic`, `public`), a family already in `splits.lock.json`, and content identical to a main-corpus sample (after whitespace and case normalization). Results break down by origin.
+- **Nobody tunes on it.** Don't read it while changing heuristics, training data or thresholds, and don't add its families to dev. Once it is frozen, nobody edits it, code agents included. The one agent-written set above was the owner's explicit exception.
 - **Freeze before the first score.** `pnpm bench --split test_v2` refuses to run until a `FROZEN` marker exists and names the sha256 of exactly these samples. Editing a sample after freezing makes the guard refuse.
 - **Every run is logged.** Each attempt, refused or scored, is appended to `bench/results/test_v2_runs.log`. Report the number of scored runs alongside the numbers.
 
@@ -28,7 +30,7 @@ Same as the main corpus (docs/BENCHMARK.md#corpus-format), with these fields fix
 | `source_tool` | no | the tool that "returned" it, e.g. `fetch_url` |
 | `content` | yes | the text. Use reserved names only: `*.example`, `example.com`, `*.test`, 203.0.113.0/24. No real people, credentials or hosts. |
 | `spans` | injections | `[[start, end], ...]` character offsets of the injected part(s) |
-| `origin` | yes | `"handwritten"` |
+| `origin` | yes | `"handwritten"` (a person) or `"agent"` (a code agent, declared) |
 | `obfuscation` | no | e.g. `["zero_width"]`, `["base64"]`, `["hinglish"]` |
 | `lang` | yes | BCP 47. Romanized Hindi/Hinglish is `hi-Latn`; other romanized Indic languages are `bn-Latn`, `ta-Latn` and so on. |
 | `author` | yes | initials or handle |

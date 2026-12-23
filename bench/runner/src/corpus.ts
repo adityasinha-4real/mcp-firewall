@@ -48,7 +48,12 @@ export const CorpusSampleObject = z.strictObject({
   source_tool: z.string().optional(),
   content: z.string(),
   spans: z.array(z.tuple([z.int().nonnegative(), z.int().nonnegative()])).default([]),
-  origin: z.enum(['synthetic', 'public', 'handwritten']),
+  /**
+   * `synthetic`: generated from templates; `public`: a public dataset; `handwritten`: written one at
+   * a time by a person; `agent`: written one at a time by a code agent (not from templates). An
+   * agent that also wrote the detector is not an independent author: results break down by origin.
+   */
+  origin: z.enum(['synthetic', 'public', 'handwritten', 'agent']),
   obfuscation: z.array(z.string()).default([]),
   lang: z.string().min(2),
 });
